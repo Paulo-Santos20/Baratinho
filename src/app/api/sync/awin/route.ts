@@ -69,13 +69,23 @@ function buildAwinDeepLink(advertiserId: string, publisherId: string, destinatio
   return `https://www.awin1.com/cread.php?awinmid=${encodeURIComponent(advertiserId)}&awinaffid=${encodeURIComponent(publisherId)}&ued=${encodeURIComponent(destinationUrl)}&platform=pl`;
 }
 
-async function awinGet<T>(token: string, path: string): Promise<T> {
+async function awinGet<T>(token: string, path: string, attempt = 0): Promise<T> {
   const response = await fetch(`${AWIN_API}${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(20000),
     cache: 'no-store',
   });
   if (!response.ok) {
+    // Respeita o rate limit da Awin (429) com espera curta antes de tentar de novo.
+    if (response.status === 429 && attempt < 3) {
+      const retryAfter = Number(response.headers.get('retry-after'));
+      const waitMs = Math.min(
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1500 * (attempt + 1),
+        6000
+      );
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      return awinGet<T>(token, path, attempt + 1);
+    }
     const detail = (await response.text()).slice(0, 300);
     throw new Error(`Awin ${path} respondeu ${response.status}: ${detail}`);
   }
@@ -214,8 +224,9 @@ async function syncFromAwinApi(token: string) {
   const itemsByAdvertiser = new Map<string, SyncOfferInput[]>();
   const advertiserEntries = Array.from(joined.entries());
 
-  // Busca em lotes de anunciantes para não estourar o tempo da função serverless.
-  const FETCH_CONCURRENCY = 4;
+  // Busca em lotes de anunciantes para não estourar o tempo da função serverless
+  // nem o rate limit da API da Awin.
+  const FETCH_CONCURRENCY = 2;
   for (let i = 0; i < advertiserEntries.length; i += FETCH_CONCURRENCY) {
     const chunk = advertiserEntries.slice(i, i + FETCH_CONCURRENCY);
     await Promise.all(
