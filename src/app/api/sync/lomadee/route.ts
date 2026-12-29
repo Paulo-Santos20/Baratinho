@@ -77,6 +77,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       status: '✅ ARRASTÃO CONCLUÍDO!',
       novosProdutos: result.novos,
+      novasPublicadasAgora: result.novos - result.agendadas,
+      novasAgendadas: result.agendadas,
       produtosRenovadosNoTopo: result.atualizados,
       produtosSemAlteracao: result.iguais,
       produtosIgnoradosOuEsgotados: result.ignorados + desconsiderados,

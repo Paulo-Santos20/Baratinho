@@ -61,38 +61,61 @@ export const getOfferBySlug = cache(async (slug: string): Promise<OfertaSerializ
   const snapshot = await getAdminDb().collection('ofertas').where('slug', '==', slug).limit(1).get();
   if (snapshot.empty) return null;
   const doc = snapshot.docs[0];
-  return serializeOffer(doc.id, doc.data());
+  const offer = serializeOffer(doc.id, doc.data());
+  // Ofertas com dataCriacao futura estão agendadas (drip) e ainda não devem existir publicamente.
+  if (offer.dataCriacao > Date.now()) return null;
+  return offer;
 });
 
 export const getOfferById = cache(async (id: string): Promise<OfertaSerializada | null> => {
   const snap = await getAdminDb().collection('ofertas').doc(id).get();
   if (!snap.exists) return null;
-  return serializeOffer(snap.id, snap.data() as Record<string, any>);
+  const offer = serializeOffer(snap.id, snap.data() as Record<string, any>);
+  if (offer.dataCriacao > Date.now()) return null;
+  return offer;
 });
 
+/** Ofertas já publicadas (dataCriacao <= agora), mais recentes primeiro. */
 export async function getRecentOffers(limit = 60): Promise<OfertaSerializada[]> {
+  const now = new Date();
   const snapshot = await getAdminDb()
     .collection('ofertas')
+    .where('dataCriacao', '<=', now)
     .orderBy('dataCriacao', 'desc')
     .limit(limit)
     .get();
   return snapshot.docs.map((doc) => serializeOffer(doc.id, doc.data()));
 }
 
+/** Ofertas agendadas para publicar no futuro (drip), em ordem de publicação. */
+export async function getUpcomingOffers(limit = 240): Promise<OfertaSerializada[]> {
+  const now = new Date();
+  const snapshot = await getAdminDb()
+    .collection('ofertas')
+    .where('dataCriacao', '>', now)
+    .orderBy('dataCriacao', 'asc')
+    .limit(limit)
+    .get();
+  return snapshot.docs.map((doc) => serializeOffer(doc.id, doc.data()));
+}
+
 export async function getRelatedOffers(categoria: string, excludeId: string, limit = 4): Promise<OfertaSerializada[]> {
+  const now = new Date();
   const snapshot = await getAdminDb()
     .collection('ofertas')
     .where('categoria', '==', categoria)
+    .where('dataCriacao', '<=', now)
     .orderBy('dataCriacao', 'desc')
-    .limit(limit + 1)
+    .limit(limit + 40)
     .get()
     .catch(async () => {
       // Fallback caso o índice composto ainda não exista no Firestore
-      return getAdminDb().collection('ofertas').where('categoria', '==', categoria).limit(20).get();
+      return getAdminDb().collection('ofertas').where('categoria', '==', categoria).limit(60).get();
     });
+  const nowMs = Date.now();
   return snapshot.docs
     .map((doc) => serializeOffer(doc.id, doc.data()))
-    .filter((offer) => offer.id !== excludeId && offer.ativa !== false)
+    .filter((offer) => offer.id !== excludeId && offer.ativa !== false && offer.dataCriacao <= nowMs)
     .sort((a, b) => b.dataCriacao - a.dataCriacao)
     .slice(0, limit);
 }

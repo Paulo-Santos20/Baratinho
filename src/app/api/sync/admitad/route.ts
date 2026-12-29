@@ -83,6 +83,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       status: '✅ ADMITAD (XML): Feed REAL sincronizado com sucesso!',
       novosProdutos: result.novos,
+      novasPublicadasAgora: result.novos - result.agendadas,
+      novasAgendadas: result.agendadas,
       atualizados: result.atualizados,
       semAlteracao: result.iguais,
       ignorados: result.ignorados,

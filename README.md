@@ -80,8 +80,9 @@ A sincronização da Awin (`/api/sync/awin`) usa a API oficial de produtos com u
 - `AWIN_PAGES_PER_ADVERTISER` — páginas de 100 produtos consultadas por anunciante (padrão `3`)
 - `AWIN_ADVERTISER_IDS` — opcional, IDs de anunciantes separados por vírgula
 - `OFFER_RETENTION_DAYS` — dias que uma oferta ausente do sync continua ativa antes de ser desativada (padrão `7`)
+- `OFFER_DRIP_WINDOW_HOURS` — janela (em horas) ao longo da qual as novas ofertas do sync são publicadas aos poucos (padrão `24`)
 
-A rota consulta apenas programas ativos (`relationship=joined`), percorre várias páginas do catálogo e **rotaciona os produtos diariamente** para que novos itens entrem na base sem sobrecarregar a função. Ofertas que deixam de aparecer no sync continuam ativas por pelo menos 7 dias (`OFFER_RETENTION_DAYS`) e só são desativadas depois desse período. O `AWIN_FEED_URL` antigo continua funcionando como fallback quando o token não é configurado.
+A rota consulta apenas programas ativos (`relationship=joined`), percorre várias páginas do catálogo e **rotaciona os produtos diariamente** para que novos itens entrem na base sem sobrecarregar a função. Ofertas que deixam de aparecer no sync continuam ativas por pelo menos 7 dias (`OFFER_RETENTION_DAYS`) e só são desativadas depois desse período. Novas ofertas entram com `dataCriacao` distribuída ao longo de `OFFER_DRIP_WINDOW_HOURS` (drip): ficam salvas no banco, mas só aparecem no site quando chega a hora da publicação. O `AWIN_FEED_URL` antigo continua funcionando como fallback quando o token não é configurado.
 
 ## Crons
 

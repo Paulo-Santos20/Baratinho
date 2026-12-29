@@ -20,7 +20,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (!isFirebaseAdminConfigured()) return staticRoutes;
 
   try {
-    const snapshot = await getAdminDb().collection('ofertas').orderBy('dataCriacao', 'desc').limit(1000).get();
+    const snapshot = await getAdminDb()
+      .collection('ofertas')
+      .where('dataCriacao', '<=', new Date())
+      .orderBy('dataCriacao', 'desc')
+      .limit(1000)
+      .get();
     const categories = new Set<string>();
     const offers: MetadataRoute.Sitemap = [];
 

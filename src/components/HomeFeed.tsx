@@ -15,7 +15,11 @@ import type { OfertaSerializada } from '@/lib/offers-server';
 
 const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
 const FEED_LIMIT = 240;
+// Escuta um pouco além do limite exibido para incluir ofertas agendadas (drip) que
+// ainda serão publicadas nas próximas horas; o filtro por data é feito no cliente.
+const CLIENT_FEED_LIMIT = 600;
 const PAGE_SIZE = 20;
+const PUBLISH_TICK_MS = 30_000;
 
 function getPageNumbers(current: number, total: number): (number | 'ellipsis')[] {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
@@ -48,7 +52,14 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   const [activeFilter, setActiveFilter] = useState('destaques');
   const [feedError, setFeedError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  // Relógio para liberar ofertas agendadas assim que a data de publicação chega.
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const feedTopRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), PUBLISH_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const changeFilter = (filter: string) => {
     setActiveFilter(filter);
@@ -59,7 +70,11 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   useEffect(() => {
     let unsubscribe = () => {};
     try {
-      const q = query(collection(getFirebaseDb(), 'ofertas'), orderBy('dataCriacao', 'desc'), limit(FEED_LIMIT));
+      const q = query(
+        collection(getFirebaseDb(), 'ofertas'),
+        orderBy('dataCriacao', 'desc'),
+        limit(CLIENT_FEED_LIMIT)
+      );
 
       unsubscribe = onSnapshot(
         q,
@@ -156,8 +171,11 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
       return;
     }
 
-    const result = allDeals.filter((deal: any) => deal.ativa !== false);
-    const now = Date.now();
+    // Ofertas com dataCriacao futura estão agendadas (drip) e só entram quando chegar a hora.
+    const result = allDeals.filter(
+      (deal: any) => deal.ativa !== false && (Number(deal.dataCriacao) || 0) <= nowTick
+    );
+    const now = nowTick;
 
     if (activeFilter === 'destaques') {
       result.sort((a, b) => {
@@ -176,8 +194,8 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
       result.sort((a, b) => (a.preco || 0) - (b.preco || 0));
     }
 
-    setDisplayDeals(result);
-  }, [allDeals, activeFilter, user, savedDeals]);
+    setDisplayDeals(result.slice(0, FEED_LIMIT));
+  }, [allDeals, activeFilter, user, savedDeals, nowTick]);
 
   const totalPages = Math.max(1, Math.ceil(displayDeals.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -194,7 +212,7 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   };
 
   const hoteis = [...allDeals]
-    .filter((d) => d.ativa !== false)
+    .filter((d) => d.ativa !== false && (Number(d.dataCriacao) || 0) <= nowTick)
     .sort((a, b) => {
       const descA = a.precoAntigo > a.preco ? (a.precoAntigo - a.preco) / a.precoAntigo : 0;
       const descB = b.precoAntigo > b.preco ? (b.precoAntigo - b.preco) / b.precoAntigo : 0;

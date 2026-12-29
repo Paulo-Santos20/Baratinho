@@ -69,6 +69,8 @@ export async function GET(request: Request) {
       status: '✅ MERCADO LIVRE: Sincronização concluída com sucesso!',
       termo: term,
       novosProdutos: result.novos,
+      novasPublicadasAgora: result.novos - result.agendadas,
+      novasAgendadas: result.agendadas,
       atualizados: result.atualizados,
       semAlteracao: result.iguais,
       ignorados: result.ignorados,

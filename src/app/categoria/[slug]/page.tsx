@@ -31,7 +31,7 @@ async function getDealsByCategory(slug: string): Promise<OfertaSerializada[]> {
     const snapshot = await getAdminDb()
       .collection('ofertas')
       .where('categoriaSlug', '==', normalizedSlug)
-      .limit(200)
+      .limit(500)
       .get();
     deals = snapshot.docs.map((doc) => serializeOffer(doc.id, doc.data()));
   } catch (error) {
@@ -44,8 +44,9 @@ async function getDealsByCategory(slug: string): Promise<OfertaSerializada[]> {
     deals = recent.filter((deal) => normalizeCategory(deal.categoria).slug === normalizedSlug);
   }
 
+  const nowMs = Date.now();
   return deals
-    .filter((deal) => deal.ativa !== false)
+    .filter((deal) => deal.ativa !== false && deal.dataCriacao <= nowMs)
     .sort((a, b) => b.dataCriacao - a.dataCriacao);
 }
 

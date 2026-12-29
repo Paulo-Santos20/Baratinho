@@ -22,6 +22,8 @@ export interface SyncOfferInput {
 
 export interface SyncResult {
   novos: number;
+  /** Novas ofertas que ficaram agendadas para publicar depois (drip); o restante de `novos` publica na hora. */
+  agendadas: number;
   atualizados: number;
   iguais: number;
   ignorados: number;
@@ -33,11 +35,20 @@ export interface SyncResult {
 const PLACEHOLDER_IMAGE = 'https://placehold.co/800x800?text=Sem+Imagem';
 const DEFAULT_RETENTION_DAYS = 7;
 const WRITE_CONCURRENCY = 8;
+const DEFAULT_DRIP_WINDOW_HOURS = 24;
+const READ_CHUNK_SIZE = 200;
 
 /** Janela mínima (em dias) que uma oferta ausente do sync continua ativa antes de ser desativada. */
 export function getOfferRetentionDays(): number {
   const raw = Number(process.env.OFFER_RETENTION_DAYS);
   return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 90) : DEFAULT_RETENTION_DAYS;
+}
+
+/** Janela (em horas) usada para distribuir a publicação das novas ofertas em vez de lançá-las todas de uma vez. */
+export function getOfferDripWindowMs(): number {
+  const raw = Number(process.env.OFFER_DRIP_WINDOW_HOURS);
+  const hours = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 72) : DEFAULT_DRIP_WINDOW_HOURS;
+  return hours * 60 * 60 * 1000;
 }
 
 function toMillis(value: unknown): number {
@@ -98,6 +109,8 @@ function toTimestampField(value: unknown): Date | null {
  * - Nunca fabrica "preço antigo".
  * - Com `deactivateMissing`, mantém ofertas ausentes ativas por 7 dias (OFFER_RETENTION_DAYS)
  *   antes de desativá-las, para a base não encolher a cada sincronização.
+ * - Novas ofertas têm a publicação distribuída (drip) ao longo de OFFER_DRIP_WINDOW_HOURS
+ *   (padrão 24h), para os lançamentos aparecerem aos poucos em vez de em bloco.
  */
 export async function syncOffers(
   source: OfferSource,
@@ -108,6 +121,7 @@ export async function syncOffers(
   const collection = db.collection('ofertas');
   const result: SyncResult = {
     novos: 0,
+    agendadas: 0,
     atualizados: 0,
     iguais: 0,
     ignorados: 0,
@@ -131,6 +145,7 @@ export async function syncOffers(
     cupom: string | null;
     precoAntigoInformado: number;
     hot?: boolean;
+    publishAt?: Date;
   }
 
   const pendingItems: PreparedItem[] = [];
@@ -169,6 +184,27 @@ export async function syncOffers(
     });
   }
 
+  // Pré-carrega os documentos existentes em lote (mais rápido que um get por item) e
+  // descobre quais são novos para distribuir a publicação deles ao longo da janela de drip.
+  let existingSnapshots: Map<string, FirebaseFirestore.DocumentSnapshot> | null = new Map();
+  try {
+    for (let i = 0; i < pendingItems.length; i += READ_CHUNK_SIZE) {
+      const refs = pendingItems.slice(i, i + READ_CHUNK_SIZE).map((item) => collection.doc(item.docId));
+      const snaps = await db.getAll(...refs);
+      for (const snap of snaps) existingSnapshots.set(snap.id, snap);
+    }
+
+    const newItems = pendingItems.filter((item) => !existingSnapshots!.get(item.docId)?.exists);
+    const dripWindowMs = getOfferDripWindowMs();
+    const intervalMs = newItems.length > 1 ? dripWindowMs / newItems.length : 0;
+    newItems.forEach((item, index) => {
+      item.publishAt = new Date(now.getTime() + Math.round(index * intervalMs));
+    });
+  } catch (error) {
+    console.error(`[sync:${source}] Falha ao pré-carregar ofertas; usando leitura individual:`, error);
+    existingSnapshots = null;
+  }
+
   async function processItem(item: PreparedItem) {
     const {
       externalId,
@@ -183,13 +219,16 @@ export async function syncOffers(
       cupom,
       precoAntigoInformado,
       hot,
+      publishAt,
     } = item;
 
     try {
       const docRef = collection.doc(docId);
-      const snap = await docRef.get();
+      const snap = existingSnapshots?.get(docId) ?? (await docRef.get());
 
       if (!snap.exists) {
+        const publishDate = publishAt || now;
+        const isScheduled = publishDate.getTime() > now.getTime();
         await docRef.set({
           titulo,
           descricao: descricao || '<p>Oferta verificada pela nossa equipe.</p>',
@@ -204,7 +243,7 @@ export async function syncOffers(
           categoria: categoria.nome,
           categoriaSlug: categoria.slug,
           cupom,
-          dataCriacao: now,
+          dataCriacao: publishDate,
           ultimaSincronizacao: now,
           precoHistorico: [{ preco, data: now }],
           hot: hot ?? true,
@@ -214,6 +253,7 @@ export async function syncOffers(
           comentarios: 0,
         });
         result.novos++;
+        if (isScheduled) result.agendadas++;
         return;
       }
 

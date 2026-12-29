@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
-import { syncOffers, type SyncOfferInput } from '@/lib/sync';
+import { getOfferDripWindowMs, syncOffers, type SyncOfferInput } from '@/lib/sync';
 import { mapAwinCategory } from '@/lib/categories';
 
 export const dynamic = 'force-dynamic';
@@ -286,6 +286,9 @@ async function syncFromAwinApi(token: string) {
     produtosProcessados: items.length,
     rotacaoInicio: start,
     novosProdutos: result.novos,
+    novasPublicadasAgora: result.novos - result.agendadas,
+    novasAgendadas: result.agendadas,
+    janelaPublicacaoHoras: Math.round((getOfferDripWindowMs() / 3_600_000) * 10) / 10,
     atualizados: result.atualizados,
     semAlteracao: result.iguais,
     ignorados: result.ignorados,
@@ -355,6 +358,9 @@ async function syncFromFeedUrl(feedUrl: string) {
   return NextResponse.json({
     status: '✅ AWIN: Feed REAL sincronizado com sucesso!',
     novosProdutos: result.novos,
+    novasPublicadasAgora: result.novos - result.agendadas,
+    novasAgendadas: result.agendadas,
+    janelaPublicacaoHoras: Math.round((getOfferDripWindowMs() / 3_600_000) * 10) / 10,
     atualizados: result.atualizados,
     semAlteracao: result.iguais,
     ignorados: result.ignorados,
