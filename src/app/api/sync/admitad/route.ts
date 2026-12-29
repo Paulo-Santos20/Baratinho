@@ -87,6 +87,7 @@ export async function GET(request: Request) {
       semAlteracao: result.iguais,
       ignorados: result.ignorados,
       desativados: result.desativados,
+      preservadosNaJanela: result.preservados,
       erros: result.erros,
     });
   } catch (error: any) {

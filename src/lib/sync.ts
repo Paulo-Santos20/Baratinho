@@ -26,10 +26,36 @@ export interface SyncResult {
   iguais: number;
   ignorados: number;
   desativados: number;
+  preservados: number;
   erros: number;
 }
 
 const PLACEHOLDER_IMAGE = 'https://placehold.co/800x800?text=Sem+Imagem';
+const DEFAULT_RETENTION_DAYS = 7;
+const WRITE_CONCURRENCY = 8;
+
+/** Janela mínima (em dias) que uma oferta ausente do sync continua ativa antes de ser desativada. */
+export function getOfferRetentionDays(): number {
+  const raw = Number(process.env.OFFER_RETENTION_DAYS);
+  return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 90) : DEFAULT_RETENTION_DAYS;
+}
+
+function toMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const parsed = new Date(value).getTime();
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object') {
+    const obj = value as any;
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.toDate === 'function') return obj.toDate().getTime();
+    if (typeof obj._seconds === 'number') return obj._seconds * 1000;
+  }
+  return 0;
+}
 
 function isValidHttpUrl(value?: string | null): boolean {
   if (!value) return false;
@@ -70,6 +96,8 @@ function toTimestampField(value: unknown): Date | null {
  * - Mantém histórico real de preços (precoHistorico).
  * - Só aceita URLs http(s) e sanitiza a descrição.
  * - Nunca fabrica "preço antigo".
+ * - Com `deactivateMissing`, mantém ofertas ausentes ativas por 7 dias (OFFER_RETENTION_DAYS)
+ *   antes de desativá-las, para a base não encolher a cada sincronização.
  */
 export async function syncOffers(
   source: OfferSource,
@@ -78,10 +106,34 @@ export async function syncOffers(
 ): Promise<SyncResult> {
   const db = getAdminDb();
   const collection = db.collection('ofertas');
-  const result: SyncResult = { novos: 0, atualizados: 0, iguais: 0, ignorados: 0, desativados: 0, erros: 0 };
+  const result: SyncResult = {
+    novos: 0,
+    atualizados: 0,
+    iguais: 0,
+    ignorados: 0,
+    desativados: 0,
+    preservados: 0,
+    erros: 0,
+  };
   const seenIds = new Set<string>();
   const now = new Date();
 
+  interface PreparedItem {
+    externalId: string;
+    docId: string;
+    titulo: string;
+    preco: number;
+    urlAfiliado: string;
+    categoria: { nome: string; slug: string };
+    imagemUrl: string;
+    loja: string;
+    descricao: string;
+    cupom: string | null;
+    precoAntigoInformado: number;
+    hot?: boolean;
+  }
+
+  const pendingItems: PreparedItem[] = [];
   for (const raw of items) {
     const externalId = String(raw.externalId || '').trim();
     const titulo = String(raw.titulo || '').trim().slice(0, 200);
@@ -101,11 +153,37 @@ export async function syncOffers(
     seenIds.add(docId);
 
     const categoria = normalizeCategory(raw.categoria);
-    const imagemUrl = isValidHttpUrl(raw.imagemUrl) ? (raw.imagemUrl as string).trim() : PLACEHOLDER_IMAGE;
-    const loja = (raw.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira';
-    const descricao = sanitizeHtml((raw.descricao || '').toString().slice(0, 5000));
-    const cupom = raw.cupom ? String(raw.cupom).trim().slice(0, 60) : null;
-    const precoAntigoInformado = toPrice(raw.precoAntigo);
+    pendingItems.push({
+      externalId,
+      docId,
+      titulo,
+      preco,
+      urlAfiliado,
+      categoria: { nome: categoria.nome, slug: categoria.slug },
+      imagemUrl: isValidHttpUrl(raw.imagemUrl) ? (raw.imagemUrl as string).trim() : PLACEHOLDER_IMAGE,
+      loja: (raw.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira',
+      descricao: sanitizeHtml((raw.descricao || '').toString().slice(0, 5000)),
+      cupom: raw.cupom ? String(raw.cupom).trim().slice(0, 60) : null,
+      precoAntigoInformado: toPrice(raw.precoAntigo),
+      hot: raw.hot,
+    });
+  }
+
+  async function processItem(item: PreparedItem) {
+    const {
+      externalId,
+      docId,
+      titulo,
+      preco,
+      urlAfiliado,
+      categoria,
+      imagemUrl,
+      loja,
+      descricao,
+      cupom,
+      precoAntigoInformado,
+      hot,
+    } = item;
 
     try {
       const docRef = collection.doc(docId);
@@ -129,14 +207,14 @@ export async function syncOffers(
           dataCriacao: now,
           ultimaSincronizacao: now,
           precoHistorico: [{ preco, data: now }],
-          hot: raw.hot ?? true,
+          hot: hot ?? true,
           ativa: true,
           likes: [],
           likesCount: 0,
           comentarios: 0,
         });
         result.novos++;
-        continue;
+        return;
       }
 
       const existing = snap.data() as Record<string, any>;
@@ -198,21 +276,50 @@ export async function syncOffers(
     }
   }
 
+  // Processa em paralelo limitado para caber no tempo máximo das funções serverless.
+  let cursor = 0;
+  const workerCount = Math.min(WRITE_CONCURRENCY, pendingItems.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= pendingItems.length) return;
+        await processItem(pendingItems[index]);
+      }
+    })
+  );
+
   if (options.deactivateMissing && seenIds.size > 0) {
     try {
+      const retentionMs = getOfferRetentionDays() * 24 * 60 * 60 * 1000;
       const snapshot = await collection.where('origem', '==', source).where('ativa', '==', true).get();
-      const batch = db.batch();
-      let pending = 0;
+      const nowMs = now.getTime();
+      const toDeactivate: FirebaseFirestore.DocumentReference[] = [];
+
       snapshot.docs.forEach((doc) => {
-        if (!seenIds.has(doc.id)) {
-          batch.update(doc.ref, { ativa: false, ultimaSincronizacao: now });
-          pending++;
+        if (seenIds.has(doc.id)) return;
+        const data = doc.data() || {};
+        const lastSeenMs = toMillis(data.ultimaSincronizacao) || toMillis(data.dataCriacao);
+
+        // Mantém a oferta ativa por pelo menos 7 dias desde a última sincronização/criação.
+        // Só desativa (remove da vitrine) quando passa da janela de retenção.
+        if (!lastSeenMs || nowMs - lastSeenMs > retentionMs) {
+          toDeactivate.push(doc.ref);
           result.desativados++;
+        } else {
+          result.preservados++;
         }
       });
-      if (pending > 0) await batch.commit();
+
+      for (let i = 0; i < toDeactivate.length; i += 400) {
+        const batch = db.batch();
+        for (const ref of toDeactivate.slice(i, i + 400)) {
+          batch.update(ref, { ativa: false, desativadaEm: now });
+        }
+        await batch.commit();
+      }
     } catch (error) {
-      console.error(`[sync:${source}] Erro ao desativar ofertas ausentes:`, error);
+      console.error(`[sync:${source}] Erro ao desativar ofertas expiradas:`, error);
     }
   }
 

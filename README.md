@@ -76,10 +76,12 @@ A sincronização da Awin (`/api/sync/awin`) usa a API oficial de produtos com u
 - `AWIN_API_TOKEN` — Personal Access Token criado em Awin > Configurações > API credentials
 - `AWIN_PUBLISHER_ID` — ID do publisher (opcional; se vazio, é descoberto via `/accounts`)
 - `AWIN_LOCALE` — locale dos produtos (padrão `pt_BR`)
-- `AWIN_MAX_PRODUCTS` — limite de ofertas por execução (padrão `120`)
+- `AWIN_MAX_PRODUCTS` — limite de ofertas por execução (padrão `240`)
+- `AWIN_PAGES_PER_ADVERTISER` — páginas de 100 produtos consultadas por anunciante (padrão `3`)
 - `AWIN_ADVERTISER_IDS` — opcional, IDs de anunciantes separados por vírgula
+- `OFFER_RETENTION_DAYS` — dias que uma oferta ausente do sync continua ativa antes de ser desativada (padrão `7`)
 
-A rota consulta apenas programas ativos (`relationship=joined`) e gera deep links reais no formato do Link Builder (`awin1.com/cread.php`). O `AWIN_FEED_URL` antigo continua funcionando como fallback quando o token não é configurado.
+A rota consulta apenas programas ativos (`relationship=joined`), percorre várias páginas do catálogo e **rotaciona os produtos diariamente** para que novos itens entrem na base sem sobrecarregar a função. Ofertas que deixam de aparecer no sync continuam ativas por pelo menos 7 dias (`OFFER_RETENTION_DAYS`) e só são desativadas depois desse período. O `AWIN_FEED_URL` antigo continua funcionando como fallback quando o token não é configurado.
 
 ## Crons
 

@@ -14,7 +14,7 @@ import { COMMON_CATEGORIES, normalizeCategory } from '@/lib/categories';
 import type { OfertaSerializada } from '@/lib/offers-server';
 
 const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
-const FEED_LIMIT = 120;
+const FEED_LIMIT = 240;
 const PAGE_SIZE = 20;
 
 function getPageNumbers(current: number, total: number): (number | 'ellipsis')[] {

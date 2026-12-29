@@ -117,14 +117,26 @@ async function fetchAdvertiserProducts(
   token: string,
   publisherId: string,
   advertiserId: string,
-  locale: string
+  locale: string,
+  maxPages: number
 ): Promise<AwinApiProduct[]> {
-  const url = new URL(`${AWIN_API}/public/v1/publishers/${publisherId}/products`);
-  url.searchParams.set('advertiserIds', advertiserId);
-  url.searchParams.set('locale', locale);
-  url.searchParams.set('limit', '100');
-  const data = await awinGet<AwinProductsPage>(token, `${url.pathname}${url.search}`);
-  return Array.isArray(data.results) ? data.results : [];
+  const collected: AwinApiProduct[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < maxPages; page++) {
+    const url = new URL(`${AWIN_API}/public/v1/publishers/${publisherId}/products`);
+    url.searchParams.set('advertiserIds', advertiserId);
+    url.searchParams.set('locale', locale);
+    url.searchParams.set('limit', '100');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+
+    const data = await awinGet<AwinProductsPage>(token, `${url.pathname}${url.search}`);
+    if (Array.isArray(data.results)) collected.push(...data.results);
+    pageToken = data.nextPageToken;
+    if (!pageToken) break;
+  }
+
+  return collected;
 }
 
 function toSyncInput(
@@ -171,8 +183,12 @@ async function syncFromAwinApi(token: string) {
   const publisherId = await resolvePublisherId(token);
   const locale = process.env.AWIN_LOCALE?.trim() || 'pt_BR';
   const maxProducts = Math.min(
-    500,
-    Math.max(1, Number(process.env.AWIN_MAX_PRODUCTS) || 120)
+    800,
+    Math.max(1, Number(process.env.AWIN_MAX_PRODUCTS) || 240)
+  );
+  const pagesPerAdvertiser = Math.min(
+    10,
+    Math.max(1, Number(process.env.AWIN_PAGES_PER_ADVERTISER) || 3)
   );
 
   const envAdvertisers = (process.env.AWIN_ADVERTISER_IDS || '')
@@ -194,39 +210,50 @@ async function syncFromAwinApi(token: string) {
     );
   }
 
-  const buckets: SyncOfferInput[][] = [];
   const falhas: string[] = [];
+  const itemsByAdvertiser = new Map<string, SyncOfferInput[]>();
+  const advertiserEntries = Array.from(joined.entries());
 
-  for (const [advertiserId, advertiserName] of joined) {
-    try {
-      const products = await fetchAdvertiserProducts(token, publisherId, advertiserId, locale);
-      const items = products
-        .map((product) => toSyncInput(product, advertiserId, advertiserName, publisherId))
-        .filter((item): item is SyncOfferInput => Boolean(item));
-      if (items.length > 0) buckets.push(items);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[sync:awin] Erro no anunciante ${advertiserId}:`, message);
-      falhas.push(`${advertiserId}: ${message}`);
-    }
+  // Busca em lotes de anunciantes para não estourar o tempo da função serverless.
+  const FETCH_CONCURRENCY = 4;
+  for (let i = 0; i < advertiserEntries.length; i += FETCH_CONCURRENCY) {
+    const chunk = advertiserEntries.slice(i, i + FETCH_CONCURRENCY);
+    await Promise.all(
+      chunk.map(async ([advertiserId, advertiserName]) => {
+        try {
+          const products = await fetchAdvertiserProducts(
+            token,
+            publisherId,
+            advertiserId,
+            locale,
+            pagesPerAdvertiser
+          );
+          const items = products
+            .map((product) => toSyncInput(product, advertiserId, advertiserName, publisherId))
+            .filter((item): item is SyncOfferInput => Boolean(item));
+          if (items.length > 0) itemsByAdvertiser.set(advertiserId, items);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(`[sync:awin] Erro no anunciante ${advertiserId}:`, message);
+          falhas.push(`${advertiserId}: ${message}`);
+        }
+      })
+    );
   }
 
-  const items: SyncOfferInput[] = [];
+  // Junta todos os produtos elegíveis em ordem estável, sem duplicados.
+  const allItems: SyncOfferInput[] = [];
   const seen = new Set<string>();
-  let index = 0;
-  while (items.length < maxProducts && buckets.some((bucket) => index < bucket.length)) {
-    for (const bucket of buckets) {
-      const item = bucket[index];
-      if (!item || items.length >= maxProducts) continue;
-      const key = `${item.externalId}`;
+  for (const [advertiserId] of advertiserEntries) {
+    for (const item of itemsByAdvertiser.get(advertiserId) || []) {
+      const key = String(item.externalId);
       if (seen.has(key)) continue;
       seen.add(key);
-      items.push(item);
+      allItems.push(item);
     }
-    index++;
   }
 
-  if (items.length === 0) {
+  if (allItems.length === 0) {
     return NextResponse.json({
       status: 'Nenhum produto elegível encontrado na API da Awin.',
       publisherId,
@@ -236,18 +263,34 @@ async function syncFromAwinApi(token: string) {
     });
   }
 
-  const result = await syncOffers('awin', items);
+  // Rotaciona o catálogo diariamente para que novos produtos entrem na base aos poucos,
+  // mantendo as ofertas já sincronizadas dentro da janela de 7 dias.
+  const dayNumber = Math.floor(Date.now() / 86_400_000);
+  const start = allItems.length > maxProducts ? (dayNumber * maxProducts) % allItems.length : 0;
+  const total = Math.min(maxProducts, allItems.length);
+  const items: SyncOfferInput[] = Array.from(
+    { length: total },
+    (_, index) => allItems[(start + index) % allItems.length]
+  );
+
+  const result = await syncOffers('awin', items, { deactivateMissing: true });
 
   return NextResponse.json({
     status: '✅ AWIN: ofertas sincronizadas via API oficial!',
     publisherId,
     locale,
     anunciantesAtivos: joined.size,
-    produtosEncontrados: items.length,
+    anunciantesComProdutos: itemsByAdvertiser.size,
+    paginasPorAnunciante: pagesPerAdvertiser,
+    produtosElegiveis: allItems.length,
+    produtosProcessados: items.length,
+    rotacaoInicio: start,
     novosProdutos: result.novos,
     atualizados: result.atualizados,
     semAlteracao: result.iguais,
     ignorados: result.ignorados,
+    desativados: result.desativados,
+    preservadosNaJanela: result.preservados,
     erros: result.erros,
     falhas,
   });
@@ -316,6 +359,7 @@ async function syncFromFeedUrl(feedUrl: string) {
     semAlteracao: result.iguais,
     ignorados: result.ignorados,
     desativados: result.desativados,
+    preservadosNaJanela: result.preservados,
     erros: result.erros,
   });
 }
