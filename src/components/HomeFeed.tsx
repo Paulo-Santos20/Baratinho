@@ -49,7 +49,7 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   const [savedDeals, setSavedDeals] = useState<any[]>([]);
   const [loading, setLoading] = useState(initialDeals.length === 0);
   const [loadingSaved, setLoadingSaved] = useState(false);
-  const [activeFilter, setActiveFilter] = useState('destaques');
+  const [activeFilter, setActiveFilter] = useState('recentes');
   const [feedError, setFeedError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   // Relógio para liberar ofertas agendadas assim que a data de publicação chega.
@@ -257,16 +257,16 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
         {/* ABAS */}
         <div className="flex gap-3 overflow-x-auto pb-4 no-scrollbar mb-6 items-center border-b border-slate-200">
           <FilterBtn
-            icon={<Star size={16} className={activeFilter === 'destaques' ? 'fill-current' : ''} />}
-            label="Destaques"
-            active={activeFilter === 'destaques'}
-            onClick={() => changeFilter('destaques')}
-          />
-          <FilterBtn
             icon={<Clock size={16} />}
             label="Recentes"
             active={activeFilter === 'recentes'}
             onClick={() => changeFilter('recentes')}
+          />
+          <FilterBtn
+            icon={<Star size={16} className={activeFilter === 'destaques' ? 'fill-current' : ''} />}
+            label="Destaques"
+            active={activeFilter === 'destaques'}
+            onClick={() => changeFilter('destaques')}
           />
           <FilterBtn
             icon={<TrendingDown size={16} />}
@@ -462,11 +462,11 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
           <span className="text-[10px] font-black uppercase tracking-wider">Cupons</span>
         </Link>
         <Link
-          href="/busca?sort=destaques"
-          aria-label="Ver destaques"
+          href="/busca?sort=recentes"
+          aria-label="Ver recentes"
           className="bg-orange-500 p-4 rounded-full -mt-10 border-4 border-[#F8FAFC] shadow-xl text-white transform hover:scale-105 transition"
         >
-          <Flame size={28} />
+          <Clock size={28} />
         </Link>
         <button
           onClick={() => changeFilter('salvos')}

@@ -201,16 +201,6 @@ export default async function BuscaPage({
                 )}
 
                 <Link
-                  href={buildUrl({ sort: 'destaques', page: 1 })}
-                  scroll={false}
-                  className={`flex items-center gap-2 px-4 sm:px-6 py-3 rounded-xl text-sm font-bold transition-all ${
-                    sortBy === 'destaques' ? 'bg-slate-900 text-white shadow-md' : 'bg-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                  }`}
-                >
-                  <Star size={18} className={sortBy === 'destaques' ? 'fill-current' : ''} /> Destaques
-                </Link>
-
-                <Link
                   href={buildUrl({ sort: 'recentes', page: 1 })}
                   scroll={false}
                   className={`flex items-center gap-2 px-4 sm:px-6 py-3 rounded-xl text-sm font-bold transition-all ${
@@ -218,6 +208,16 @@ export default async function BuscaPage({
                   }`}
                 >
                   <Clock size={18} /> Recentes
+                </Link>
+
+                <Link
+                  href={buildUrl({ sort: 'destaques', page: 1 })}
+                  scroll={false}
+                  className={`flex items-center gap-2 px-4 sm:px-6 py-3 rounded-xl text-sm font-bold transition-all ${
+                    sortBy === 'destaques' ? 'bg-slate-900 text-white shadow-md' : 'bg-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <Star size={18} className={sortBy === 'destaques' ? 'fill-current' : ''} /> Destaques
                 </Link>
 
                 <Link
