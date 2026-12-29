@@ -1,120 +1,348 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebase-admin';
+import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
+import { syncOffers, type SyncOfferInput } from '@/lib/sync';
+import { mapAwinCategory } from '@/lib/categories';
 
-const generateSlug = (text: string) => {
-  return text
-    .toString()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^\w-]+/g, '')
-    .replace(/--+/g, '-');
-};
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const AWIN_API = 'https://api.awin.com';
+
+interface AwinAccount {
+  accountId: number;
+  accountName?: string;
+  accountType?: string;
+}
+
+interface AwinProgramme {
+  id: number;
+  name?: string;
+}
+
+interface AwinApiProduct {
+  uniqueProductId?: string;
+  advertiserIds?: Array<string | number>;
+  product?: {
+    id?: string;
+    title?: string;
+    description?: string;
+    price?: string;
+    availability?: string;
+    link?: string;
+    imageLink?: string;
+    googleProductCategory?: string;
+    productType?: string;
+  };
+}
+
+interface AwinProductsPage {
+  results?: AwinApiProduct[];
+  nextPageToken?: string;
+}
+
+function parseAwinPrice(value?: string | number): number {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : 0;
+  const match = String(value || '').match(/\d+(?:[.,]\d+)?/);
+  if (!match) return 0;
+  const normalized = match[0].includes(',') && !match[0].includes('.')
+    ? match[0].replace(',', '.')
+    : match[0].replace(/,/g, '');
+  const parsed = parseFloat(normalized);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function isValidHttpUrl(value?: string | null): boolean {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Monta o deep link real da Awin para um produto de um anunciante com o qual
+ * o publisher já tem parceria (mesmo formato gerado pelo Link Builder).
+ */
+function buildAwinDeepLink(advertiserId: string, publisherId: string, destinationUrl: string): string {
+  return `https://www.awin1.com/cread.php?awinmid=${encodeURIComponent(advertiserId)}&awinaffid=${encodeURIComponent(publisherId)}&ued=${encodeURIComponent(destinationUrl)}&platform=pl`;
+}
+
+async function awinGet<T>(token: string, path: string): Promise<T> {
+  const response = await fetch(`${AWIN_API}${path}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(25000),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300);
+    throw new Error(`Awin ${path} respondeu ${response.status}: ${detail}`);
+  }
+  return (await response.json()) as T;
+}
+
+async function resolvePublisherId(token: string): Promise<string> {
+  const envId = process.env.AWIN_PUBLISHER_ID?.trim();
+  if (envId) return envId;
+
+  const data = await awinGet<{ accounts?: AwinAccount[] }>(token, '/accounts');
+  const publisher = (data.accounts || []).find((account) => account.accountType === 'publisher');
+  if (!publisher) {
+    throw new Error('Nenhuma conta de publisher encontrada no Awin. Defina AWIN_PUBLISHER_ID.');
+  }
+  return String(publisher.accountId);
+}
+
+async function getJoinedProgrammes(
+  token: string,
+  publisherId: string
+): Promise<Map<string, string>> {
+  const programmes = new Map<string, string>();
+  try {
+    const data = await awinGet<AwinProgramme[]>(
+      token,
+      `/publishers/${publisherId}/programmes?relationship=joined`
+    );
+    for (const programme of Array.isArray(data) ? data : []) {
+      programmes.set(String(programme.id), programme.name || `Awin #${programme.id}`);
+    }
+  } catch (error) {
+    console.error('[sync:awin] Falha ao carregar programas ativos:', error);
+  }
+  return programmes;
+}
+
+async function fetchAdvertiserProducts(
+  token: string,
+  publisherId: string,
+  advertiserId: string,
+  locale: string
+): Promise<AwinApiProduct[]> {
+  const url = new URL(`${AWIN_API}/public/v1/publishers/${publisherId}/products`);
+  url.searchParams.set('advertiserIds', advertiserId);
+  url.searchParams.set('locale', locale);
+  url.searchParams.set('limit', '100');
+  const data = await awinGet<AwinProductsPage>(token, `${url.pathname}${url.search}`);
+  return Array.isArray(data.results) ? data.results : [];
+}
+
+function toSyncInput(
+  product: AwinApiProduct,
+  advertiserId: string,
+  advertiserName: string,
+  publisherId: string
+): SyncOfferInput | null {
+  const details = product.product || {};
+  const destinationUrl = (details.link || '').trim();
+  const externalId = String(product.uniqueProductId || details.id || '').trim();
+  const titulo = (details.title || '').trim();
+  const preco = parseAwinPrice(details.price);
+
+  if (!externalId || !titulo || preco <= 0 || !isValidHttpUrl(destinationUrl)) return null;
+  if (details.availability && details.availability !== 'IN_STOCK') return null;
+
+  const descricao = [details.description, details.productType]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 5000);
+
+  return {
+    externalId,
+    titulo,
+    descricao,
+    preco,
+    precoAntigo: null,
+    loja: advertiserName,
+    imagemUrl: details.imageLink || null,
+    urlAfiliado: buildAwinDeepLink(advertiserId, publisherId, destinationUrl),
+    categoria: mapAwinCategory({
+      googleCategory: details.googleProductCategory,
+      productType: details.productType,
+      title: titulo,
+      advertiserName,
+    }),
+    cupom: null,
+    hot: false,
+  };
+}
+
+async function syncFromAwinApi(token: string) {
+  const publisherId = await resolvePublisherId(token);
+  const locale = process.env.AWIN_LOCALE?.trim() || 'pt_BR';
+  const maxProducts = Math.min(
+    500,
+    Math.max(1, Number(process.env.AWIN_MAX_PRODUCTS) || 120)
+  );
+
+  const envAdvertisers = (process.env.AWIN_ADVERTISER_IDS || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter((id) => /^\d+$/.test(id));
+
+  let joined: Map<string, string>;
+  if (envAdvertisers.length > 0) {
+    joined = new Map(envAdvertisers.map((id) => [id, `Awin #${id}`]));
+  } else {
+    joined = await getJoinedProgrammes(token, publisherId);
+  }
+
+  if (joined.size === 0) {
+    return NextResponse.json(
+      { error: 'Nenhum programa ativo encontrado na conta Awin.' },
+      { status: 404 }
+    );
+  }
+
+  const buckets: SyncOfferInput[][] = [];
+  const falhas: string[] = [];
+
+  for (const [advertiserId, advertiserName] of joined) {
+    try {
+      const products = await fetchAdvertiserProducts(token, publisherId, advertiserId, locale);
+      const items = products
+        .map((product) => toSyncInput(product, advertiserId, advertiserName, publisherId))
+        .filter((item): item is SyncOfferInput => Boolean(item));
+      if (items.length > 0) buckets.push(items);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[sync:awin] Erro no anunciante ${advertiserId}:`, message);
+      falhas.push(`${advertiserId}: ${message}`);
+    }
+  }
+
+  const items: SyncOfferInput[] = [];
+  const seen = new Set<string>();
+  let index = 0;
+  while (items.length < maxProducts && buckets.some((bucket) => index < bucket.length)) {
+    for (const bucket of buckets) {
+      const item = bucket[index];
+      if (!item || items.length >= maxProducts) continue;
+      const key = `${item.externalId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+    }
+    index++;
+  }
+
+  if (items.length === 0) {
+    return NextResponse.json({
+      status: 'Nenhum produto elegível encontrado na API da Awin.',
+      publisherId,
+      locale,
+      anunciantesConsultados: joined.size,
+      falhas,
+    });
+  }
+
+  const result = await syncOffers('awin', items);
+
+  return NextResponse.json({
+    status: '✅ AWIN: ofertas sincronizadas via API oficial!',
+    publisherId,
+    locale,
+    anunciantesAtivos: joined.size,
+    produtosEncontrados: items.length,
+    novosProdutos: result.novos,
+    atualizados: result.atualizados,
+    semAlteracao: result.iguais,
+    ignorados: result.ignorados,
+    erros: result.erros,
+    falhas,
+  });
+}
+
+async function syncFromFeedUrl(feedUrl: string) {
+  const cleanUrl = feedUrl.trim().replace(/['"]/g, '');
+  const response = await fetch(cleanUrl, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(55000),
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    if (errorText.toLowerCase().includes('no products found')) {
+      return NextResponse.json({
+        status: '⚠️ AWIN AVISOU: Seu link está certo, mas não há produtos disponíveis neste momento.',
+        novosProdutos: 0,
+      });
+    }
+    console.error('🔥 MOTIVO REAL DA AWIN:', errorText);
+    return NextResponse.json(
+      { error: `A API da Awin recusou a conexão. Status: ${response.status}` },
+      { status: 502 }
+    );
+  }
+
+  const jsonResponse = (await response.json()) as { data?: unknown[] } | unknown[];
+  const productsList: any[] = Array.isArray(jsonResponse)
+    ? jsonResponse
+    : Array.isArray(jsonResponse?.data)
+      ? jsonResponse.data
+      : [];
+
+  if (!Array.isArray(productsList) || productsList.length === 0) {
+    return NextResponse.json({ message: 'O feed da Awin está vazio ou não retornou produtos.' });
+  }
+
+  const items: SyncOfferInput[] = productsList
+    .map((product: any) => ({
+      externalId: String(
+        product.awin_product_reference || product.product_id || product.id || ''
+      ).trim(),
+      titulo: product.product_name || product.title || 'Produto Parceiro',
+      descricao:
+        product.product_short_description || product.specifications || product.description || '',
+      preco: Number(product.search_price || product.price) || 0,
+      precoAntigo:
+        Number(product.rrp_price || product.product_price_old || product.original_price) || 0,
+      loja: product.merchant_name || product.advertiser || 'Loja Parceira Awin',
+      imagemUrl: product.large_image || product.aw_image_url || product.image_url || '',
+      urlAfiliado: product.awin_deep_link || product.url || '',
+      categoria: product.category_name || product.category || 'Ofertas',
+      cupom: product.promotional_text || null,
+      hot: true,
+    }))
+    .filter((item) => item.externalId && item.externalId !== 'undefined');
+
+  const result = await syncOffers('awin', items, { deactivateMissing: true });
+
+  return NextResponse.json({
+    status: '✅ AWIN: Feed REAL sincronizado com sucesso!',
+    novosProdutos: result.novos,
+    atualizados: result.atualizados,
+    semAlteracao: result.iguais,
+    ignorados: result.ignorados,
+    desativados: result.desativados,
+    erros: result.erros,
+  });
+}
 
 export async function GET(request: Request) {
+  if (!isAuthorizedCron(request)) return unauthorizedCronResponse();
+
+  const token = (process.env.AWIN_API_TOKEN || process.env.AWIN_ACCESS_TOKEN || '').trim();
+  const feedUrl = (process.env.AWIN_FEED_URL || '').trim();
+
+  if (!token && !feedUrl) {
+    return NextResponse.json(
+      {
+        error:
+          'Integração Awin não configurada. Defina AWIN_API_TOKEN (Personal Access Token) e, opcionalmente, AWIN_PUBLISHER_ID.',
+      },
+      { status: 500 }
+    );
+  }
+
   try {
-    const AWIN_FEED_URL = process.env.AWIN_FEED_URL;
-
-    if (!AWIN_FEED_URL) {
-      return NextResponse.json({ 
-        error: "Falta configurar a variável AWIN_FEED_URL no arquivo .env.local" 
-      }, { status: 500 });
-    }
-
-    // Limpa possíveis espaços vazios que vieram na hora do copia e cola
-    const cleanUrl = AWIN_FEED_URL.trim().replace(/['"]/g, '');
-
-    const response = await fetch(cleanUrl, {
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(20000) 
-    });
-
-    // 🚨 A MÁGICA DO DEBUG ESTÁ AQUI 🚨
-    if (!response.ok) {
-      const errorText = await response.text(); 
-      
-      // Tratamento BLINDADO: Converte tudo para minúsculo para o HTML não nos enganar
-      if (errorText.toLowerCase().includes("no products found")) {
-        return NextResponse.json({ 
-          status: '⚠️ AWIN AVISOU: Seu link está certo, mas não há produtos disponíveis neste momento. Verifique se os anunciantes já aprovaram sua conta.', 
-          novosProdutos: 0 
-        });
-      }
-
-      console.error("🔥 MOTIVO REAL DA AWIN:", errorText);
-      throw new Error(`A API da Awin recusou a conexão. Status: ${response.status} - Detalhe: ${errorText}`);
-    }
-    
-    const jsonResponse = await response.json();
-    
-    const productsList = jsonResponse.data || jsonResponse || [];
-
-    if (productsList.length === 0) {
-      return NextResponse.json({ message: "O feed da Awin está vazio ou não retornou produtos." });
-    }
-
-    let importedCount = 0;
-
-    for (const product of productsList) {
-      const productId = String(product.awin_product_reference || product.product_id || product.id);
-      
-      if (!productId || productId === "undefined") continue;
-
-      const querySnapshot = await adminDb.collection("ofertas")
-        .where("externalId", "==", productId)
-        .limit(1)
-        .get();
-
-      if (querySnapshot.empty) {
-        const titulo = product.product_name || product.title || "Produto Parceiro";
-        const slug = generateSlug(titulo);
-        
-        const precoReal = Number(product.search_price || product.price) || 0;
-        const precoAntigo = Number(product.rrp_price || product.product_price_old || product.original_price) || (precoReal * 1.20);
-        
-        // Pega as colunas ricas que você ativou!
-        const descricaoHtml = product.product_short_description || product.specifications || product.description || `<p>Oferta exclusiva verificada.</p>`;
-        const merchantName = product.merchant_name || product.advertiser || "Loja Parceira Awin";
-        
-        const imagemUrl = product.large_image || product.aw_image_url || product.image_url || "";
-        
-        const awinDeepLink = product.awin_deep_link || product.url || "";
-        const cupom = product.promotional_text || null;
-
-        if (precoReal > 0 && awinDeepLink !== "") {
-          await adminDb.collection("ofertas").add({
-            titulo: titulo,
-            descricao: descricaoHtml,
-            preco: precoReal,
-            precoAntigo: precoAntigo,
-            loja: merchantName,
-            imagemUrl: imagemUrl,
-            urlAfiliado: awinDeepLink,
-            externalId: productId,
-            slug: slug,
-            categoria: product.category_name || product.category || "Ofertas",
-            cupom: cupom, 
-            dataCriacao: new Date(),
-            hot: true 
-          });
-          
-          importedCount++;
-        }
-      }
-    }
-
-    return NextResponse.json({ 
-      status: '✅ AWIN: Feed REAL sincronizado com sucesso!', 
-      novosProdutos: importedCount 
-    });
-
+    return token ? await syncFromAwinApi(token) : await syncFromFeedUrl(feedUrl);
   } catch (error: any) {
-    console.error("🔥 ERRO NA API DA AWIN:", error);
-    return NextResponse.json({ 
-      error: "Falha na sincronização da Awin", 
-      detalhe: error.message || String(error) 
-    }, { status: 500 });
+    console.error('🔥 ERRO NA API DA AWIN:', error);
+    return NextResponse.json(
+      { error: error?.message || 'Falha na sincronização da Awin' },
+      { status: 500 }
+    );
   }
 }

@@ -1,0 +1,385 @@
+"use client";
+
+import React, { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
+import { getFirebaseDb } from '@/lib/firebase';
+import { collection, query, orderBy, onSnapshot, limit } from 'firebase/firestore';
+import { Flame, Clock, TrendingDown, Heart, Grid, User, Ticket, Star, HeartCrack } from 'lucide-react';
+import Navbar from '@/components/Navbar';
+import DealCard from '@/components/DealCard';
+import { useAuth } from '@/contexts/AuthContext';
+import { authFetch, FAVORITES_CHANGED_EVENT } from '@/lib/api-client';
+import { getWhatsappUrl } from '@/lib/site';
+import { COMMON_CATEGORIES, normalizeCategory } from '@/lib/categories';
+import type { OfertaSerializada } from '@/lib/offers-server';
+
+const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
+
+const STORIES = [
+  { label: 'Destaques', icon: '⭐', color: 'bg-amber-400', href: '/busca?sort=destaques' },
+  { label: 'Cupons', icon: '🎟️', color: 'bg-red-500', href: '/cupons' },
+  { label: 'Recentes', icon: '🕒', color: 'bg-emerald-500', href: '/busca?sort=recentes' },
+  { label: 'FAQ', icon: '❓', color: 'bg-blue-500', href: '/faq' },
+  { label: 'WhatsApp', icon: '📱', color: 'bg-purple-500', href: getWhatsappUrl() },
+];
+
+export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSerializada[] }) {
+  const { user, signInWithGoogle } = useAuth();
+
+  const [allDeals, setAllDeals] = useState<any[]>(initialDeals);
+  const [displayDeals, setDisplayDeals] = useState<any[]>([]);
+  const [savedDeals, setSavedDeals] = useState<any[]>([]);
+  const [loading, setLoading] = useState(initialDeals.length === 0);
+  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [activeFilter, setActiveFilter] = useState('destaques');
+  const [feedError, setFeedError] = useState('');
+
+  // Atualiza em tempo real quando o banco muda (usa os dados do SSR como base)
+  useEffect(() => {
+    let unsubscribe = () => {};
+    try {
+      const q = query(collection(getFirebaseDb(), 'ofertas'), orderBy('dataCriacao', 'desc'), limit(60));
+
+      unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+        const dealsArray = snapshot.docs.map((doc) => {
+          const data = doc.data();
+          let dataCriacaoFormatada = Date.now();
+          if (data.dataCriacao) {
+            if (typeof data.dataCriacao.toMillis === 'function') {
+              dataCriacaoFormatada = data.dataCriacao.toMillis();
+            } else if (data.dataCriacao._seconds) {
+              dataCriacaoFormatada = data.dataCriacao._seconds * 1000;
+            } else {
+              dataCriacaoFormatada = new Date(data.dataCriacao).getTime();
+            }
+          }
+          return {
+            id: doc.id,
+            ...data,
+            dataCriacao: dataCriacaoFormatada,
+            likesCount: typeof data.likesCount === 'number' ? data.likesCount : data.likes?.length || 0,
+            precoHistorico: Array.isArray(data.precoHistorico)
+              ? data.precoHistorico.map((h: any) => ({
+                  preco: h.preco,
+                  data: h.data?.toMillis ? h.data.toMillis() : new Date(h.data).getTime(),
+                }))
+              : [],
+          };
+        });
+        setAllDeals(dealsArray);
+        setLoading(false);
+        setFeedError('');
+      },
+        (error) => {
+          console.error('Erro no feed em tempo real:', error);
+          setLoading(false);
+          if (initialDeals.length === 0) {
+            setFeedError('Não foi possível carregar as ofertas agora. Tente recarregar a página.');
+          }
+        }
+      );
+    } catch (error) {
+      console.error('Feed em tempo real indisponível:', error);
+      setLoading(false);
+      if (initialDeals.length === 0) {
+        setFeedError('Não foi possível carregar as ofertas agora. Tente recarregar a página.');
+      }
+    }
+
+    return () => unsubscribe();
+  }, [initialDeals.length]);
+
+  // Busca os salvos completos do usuário via API (não se limita aos 60 últimos)
+  const loadSavedDeals = useCallback(async () => {
+    if (!user) {
+      setSavedDeals([]);
+      return;
+    }
+    setLoadingSaved(true);
+    try {
+      const response = await authFetch('/api/favoritos');
+      if (!response.ok) throw new Error('Falha ao carregar salvos');
+      const data = await response.json();
+      setSavedDeals(data.ofertas || []);
+    } catch (error) {
+      console.error('Erro ao carregar salvos:', error);
+      setSavedDeals([]);
+    } finally {
+      setLoadingSaved(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (activeFilter === 'salvos') loadSavedDeals();
+  }, [activeFilter, loadSavedDeals]);
+
+  useEffect(() => {
+    const handler = () => {
+      if (activeFilter === 'salvos') loadSavedDeals();
+    };
+    window.addEventListener(FAVORITES_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(FAVORITES_CHANGED_EVENT, handler);
+  }, [activeFilter, loadSavedDeals]);
+
+  // Motor de curadoria
+  useEffect(() => {
+    if (activeFilter === 'salvos') {
+      setDisplayDeals(user ? savedDeals : []);
+      return;
+    }
+
+    if (allDeals.length === 0) {
+      setDisplayDeals([]);
+      return;
+    }
+
+    const result = [...allDeals];
+    const now = Date.now();
+
+    if (activeFilter === 'destaques') {
+      result.sort((a, b) => {
+        const getScore = (deal: any) => {
+          const hoursOld = Math.max(0, (now - deal.dataCriacao) / (1000 * 60 * 60));
+          const discountPct =
+            deal.precoAntigo > deal.preco ? ((deal.precoAntigo - deal.preco) / deal.precoAntigo) * 100 : 0;
+          const interactions = (deal.comentarios || 0) * 2 + (deal.likesCount || 0);
+          return discountPct + interactions - hoursOld * 1.5;
+        };
+        return getScore(b) - getScore(a);
+      });
+    } else if (activeFilter === 'recentes') {
+      result.sort((a, b) => b.dataCriacao - a.dataCriacao);
+    } else if (activeFilter === 'menor') {
+      result.sort((a, b) => (a.preco || 0) - (b.preco || 0));
+    }
+
+    setDisplayDeals(result.slice(0, 20));
+  }, [allDeals, activeFilter, user, savedDeals]);
+
+  const hoteis = [...allDeals]
+    .filter((d) => d.ativa !== false)
+    .sort((a, b) => {
+      const descA = a.precoAntigo > a.preco ? (a.precoAntigo - a.preco) / a.precoAntigo : 0;
+      const descB = b.precoAntigo > b.preco ? (b.precoAntigo - b.preco) / b.precoAntigo : 0;
+      return descB - descA;
+    })
+    .slice(0, 4);
+
+  const whatsappUrl = getWhatsappUrl();
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC]">
+      <Navbar />
+
+      <main className="container mx-auto px-4 pt-24 pb-24 md:pb-12">
+        {/* STORIES */}
+        <div className="flex gap-4 overflow-x-auto pb-6 no-scrollbar mb-4">
+          {STORIES.map((story) => (
+            <Link key={story.label} href={story.href} className="flex flex-col items-center gap-2 min-w-[70px]">
+              <div className="w-16 h-16 rounded-full p-1 border-2 border-orange-500 flex items-center justify-center bg-white shadow-sm cursor-pointer hover:scale-105 transition">
+                <div className={`${story.color} w-full h-full rounded-full flex items-center justify-center text-2xl`}>
+                  {story.icon}
+                </div>
+              </div>
+              <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">{story.label}</span>
+            </Link>
+          ))}
+        </div>
+
+        {/* CATEGORIAS */}
+        <div className="flex gap-2 overflow-x-auto pb-4 no-scrollbar mb-2" aria-label="Categorias de ofertas">
+          {HOME_CATEGORIES.map((cat) => (
+            <Link
+              key={cat}
+              href={`/categoria/${normalizeCategory(cat).slug}`}
+              className="whitespace-nowrap text-xs font-bold text-slate-600 bg-white border border-slate-100 rounded-full px-4 py-2 shadow-sm hover:border-orange-200 hover:text-orange-600 transition-colors"
+            >
+              {cat}
+            </Link>
+          ))}
+        </div>
+
+        {/* ABAS */}
+        <div className="flex gap-3 overflow-x-auto pb-4 no-scrollbar mb-6 items-center border-b border-slate-200">
+          <FilterBtn
+            icon={<Star size={16} className={activeFilter === 'destaques' ? 'fill-current' : ''} />}
+            label="Destaques"
+            active={activeFilter === 'destaques'}
+            onClick={() => setActiveFilter('destaques')}
+          />
+          <FilterBtn
+            icon={<Clock size={16} />}
+            label="Recentes"
+            active={activeFilter === 'recentes'}
+            onClick={() => setActiveFilter('recentes')}
+          />
+          <FilterBtn
+            icon={<TrendingDown size={16} />}
+            label="Menor Preço"
+            active={activeFilter === 'menor'}
+            onClick={() => setActiveFilter('menor')}
+          />
+          <FilterBtn
+            icon={<Heart size={16} className={activeFilter === 'salvos' ? 'fill-current' : ''} />}
+            label="Salvos"
+            active={activeFilter === 'salvos'}
+            onClick={() => setActiveFilter('salvos')}
+          />
+        </div>
+
+        <div className="flex flex-col lg:flex-row gap-8">
+          <div className="flex-grow">
+            {loading || (activeFilter === 'salvos' && loadingSaved) ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <div key={n} className="h-96 bg-slate-200/60 animate-pulse rounded-[2rem]" />
+                ))}
+              </div>
+            ) : feedError && activeFilter !== 'salvos' ? (
+              <div className="bg-white rounded-[2.5rem] p-12 text-center flex flex-col items-center justify-center border border-slate-100 shadow-sm min-h-[400px]">
+                <HeartCrack size={64} className="text-slate-200 mb-6" strokeWidth={1.5} />
+                <h2 className="text-2xl font-black text-slate-800 mb-3">Ops, algo deu errado</h2>
+                <p className="text-slate-500 font-medium max-w-sm">{feedError}</p>
+              </div>
+            ) : displayDeals.length === 0 ? (
+              <div className="bg-white rounded-[2.5rem] p-12 text-center flex flex-col items-center justify-center border border-slate-100 shadow-sm min-h-[400px]">
+                {activeFilter === 'salvos' && !user ? (
+                  <>
+                    <User size={64} className="text-slate-200 mb-6" strokeWidth={1.5} />
+                    <h2 className="text-2xl font-black text-slate-800 mb-3">Conecte-se para salvar</h2>
+                    <p className="text-slate-500 font-medium max-w-sm mb-6">
+                      Faça login para criar a sua pasta privada com as melhores ofertas do dia.
+                    </p>
+                    <button
+                      onClick={() => signInWithGoogle()}
+                      className="bg-slate-900 text-white font-bold py-3.5 px-8 rounded-2xl hover:bg-slate-800 transition-colors"
+                    >
+                      Entrar com Google
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <HeartCrack size={64} className="text-slate-200 mb-6" strokeWidth={1.5} />
+                    <h2 className="text-2xl font-black text-slate-800 mb-3">Nenhuma oferta por aqui</h2>
+                    <p className="text-slate-500 font-medium max-w-sm">
+                      Tente mudar de aba ou volte mais tarde para ver novidades fresquinhas.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                {displayDeals.map((deal: any) => (
+                  <DealCard key={deal.id} deal={deal} />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* SIDEBAR DESKTOP */}
+          <aside className="hidden lg:block w-80 flex-shrink-0 space-y-6">
+            <div className="bg-white rounded-[2rem] p-6 shadow-sm border border-slate-100">
+              <h3 className="font-bold text-slate-800 mb-5 flex items-center gap-2">
+                <Flame size={18} className="text-orange-500" /> Mais Quentes
+              </h3>
+              <div className="space-y-4">
+                {hoteis.length === 0 && <p className="text-xs text-slate-400 font-medium">Nenhuma oferta ainda.</p>}
+                {hoteis.map((deal: any) => (
+                  <Link
+                    key={deal.id}
+                    href={deal.slug ? `/p/${deal.slug}` : '#'}
+                    className="flex gap-4 group cursor-pointer border-b border-slate-50 pb-4 last:border-0 last:pb-0"
+                  >
+                    <div className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-50 flex-shrink-0 border border-slate-100 p-1.5">
+                      <img
+                        src={deal.imagemUrl || 'https://placehold.co/100x100?text=Oferta'}
+                        alt={deal.titulo || 'Oferta'}
+                        loading="lazy"
+                        className="w-full h-full object-contain mix-blend-multiply group-hover:scale-110 transition-transform"
+                      />
+                    </div>
+                    <div className="flex flex-col justify-center min-w-0">
+                      <h4 className="text-xs font-bold line-clamp-2 text-slate-600 group-hover:text-orange-600 transition leading-tight">
+                        {deal.titulo}
+                      </h4>
+                      <p className="text-red-600 font-black text-sm mt-1.5 leading-none">
+                        R$ {deal.preco?.toFixed(2).replace('.', ',')}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-br from-orange-500 to-red-500 rounded-[2rem] p-8 text-white shadow-xl shadow-orange-500/20 relative overflow-hidden">
+              <div className="absolute -right-8 -top-8 text-white/10 rotate-12">
+                <Flame size={140} />
+              </div>
+              <h3 className="font-black text-2xl mb-2 relative z-10 leading-tight">
+                Receba no
+                <br />
+                WhatsApp
+              </h3>
+              <p className="text-sm text-orange-50 mb-6 relative z-10 font-medium">
+                As melhores pechinchas apitam no seu celular primeiro.
+              </p>
+              <a
+                href={whatsappUrl}
+                target={whatsappUrl !== '#' ? '_blank' : undefined}
+                rel="noopener noreferrer"
+                className="block text-center w-full bg-white text-orange-600 font-black py-4 rounded-2xl hover:scale-[1.02] transition-transform shadow-lg relative z-10"
+              >
+                ENTRAR NO GRUPO
+              </a>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      {/* MENU INFERIOR MOBILE */}
+      <div className="md:hidden fixed bottom-0 w-full bg-white border-t border-slate-100 px-4 py-3 flex justify-between items-center z-50 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]">
+        <Link href="/" className="flex flex-col items-center gap-1.5 text-slate-400 hover:text-orange-500 transition-colors">
+          <Grid size={24} />
+          <span className="text-[10px] font-black uppercase tracking-wider">Início</span>
+        </Link>
+        <Link href="/cupons" className="flex flex-col items-center gap-1.5 text-slate-400 hover:text-orange-500 transition-colors">
+          <Ticket size={24} />
+          <span className="text-[10px] font-black uppercase tracking-wider">Cupons</span>
+        </Link>
+        <Link
+          href="/busca?sort=destaques"
+          aria-label="Ver destaques"
+          className="bg-orange-500 p-4 rounded-full -mt-10 border-4 border-[#F8FAFC] shadow-xl text-white transform hover:scale-105 transition"
+        >
+          <Flame size={28} />
+        </Link>
+        <button
+          onClick={() => setActiveFilter('salvos')}
+          className="flex flex-col items-center gap-1.5 text-slate-400 hover:text-orange-500 transition-colors"
+        >
+          <Heart size={24} />
+          <span className="text-[10px] font-black uppercase tracking-wider">Salvos</span>
+        </button>
+        <Link href="/perfil" className="flex flex-col items-center gap-1.5 text-slate-400 hover:text-orange-500 transition-colors">
+          <User size={24} />
+          <span className="text-[10px] font-black uppercase tracking-wider">Perfil</span>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function FilterBtn({ icon, label, active = false, onClick }: any) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-sm whitespace-nowrap transition-all duration-300 ${
+        active ? 'bg-slate-900 text-white shadow-md' : 'bg-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+      }`}
+    >
+      {icon} {label}
+    </button>
+  );
+}

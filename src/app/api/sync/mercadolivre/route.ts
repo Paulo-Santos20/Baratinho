@@ -1,109 +1,81 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/lib/firebase-admin';
+import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
+import { syncOffers, type SyncOfferInput } from '@/lib/sync';
 
-const generateSlug = (text: string) => {
-  return text
-    .toString()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^\w-]+/g, '')
-    .replace(/--+/g, '-');
-};
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(request: Request) {
+  if (!isAuthorizedCron(request)) return unauthorizedCronResponse();
+
   try {
-    // Experimente trocar a busca para itens do seu nicho, como 'monitor gamer', 'hardware' ou 'rtx' ;)
-    const termoBusca = 'smartphone';
-    const mlApiUrl = `https://api.mercadolibre.com/sites/MLB/search?q=${termoBusca}&limit=10`;
+    const url = new URL(request.url);
+    const termsEnv = process.env.MERCADOLIVRE_SEARCH_TERMS || 'smartphone';
+    const term = (url.searchParams.get('q') || termsEnv.split(',')[0] || 'smartphone').trim().slice(0, 60);
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 10, 1), 50);
+    const affiliateTag = process.env.MERCADOLIVRE_AFFILIATE_TAG || '';
 
-    // O DISFARCE: O cabeçalho 'User-Agent' simula um navegador real para evitar bloqueios
+    const mlApiUrl = `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(term)}&limit=${limit}`;
     const response = await fetch(mlApiUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-        'Accept': 'application/json'
-      }
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(30000),
+      cache: 'no-store',
     });
-    
+
+    if (!response.ok) {
+      return NextResponse.json(
+        { error: `Mercado Livre respondeu com status ${response.status}.` },
+        { status: 502 }
+      );
+    }
+
     const data = await response.json();
-
-    // Tratamento de erro cirúrgico: se falhar, joga a resposta real do ML na tela
-    if (!data.results || data.results.length === 0) {
-      return NextResponse.json({ 
-        message: "Acesso negado ou sem produtos no Mercado Livre.",
-        respostaOriginalML: data 
-      }, { status: 400 });
+    if (!Array.isArray(data.results) || data.results.length === 0) {
+      return NextResponse.json({ message: 'Sem produtos no Mercado Livre para este termo.' }, { status: 200 });
     }
 
-    let importedCount = 0;
-
-    for (const item of data.results) {
-      const productId = item.id;
-
-      const querySnapshot = await adminDb.collection("ofertas")
-        .where("externalId", "==", productId)
-        .limit(1)
-        .get();
-
-      if (querySnapshot.empty) {
-        const highResImage = item.thumbnail.replace('-I.jpg', '-O.jpg');
-
-        let descricaoHtml = `<p>Produto oficial vendido no Mercado Livre.</p>`;
+    const categoryTerm = term.charAt(0).toUpperCase() + term.slice(1);
+    const items: SyncOfferInput[] = data.results.map((item: any) => {
+      const thumbnail: string = item.thumbnail || '';
+      const highResImage = thumbnail.replace(/-I\.(jpg|png|webp)$/i, '-O.$1');
+      let urlAfiliado: string = item.permalink || '';
+      if (affiliateTag && urlAfiliado) {
         try {
-          // Disfarce aplicado também na busca da descrição detalhada
-          const descResponse = await fetch(`https://api.mercadolibre.com/items/${productId}/description`, {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Accept': 'application/json'
-            }
-          });
-          
-          if (descResponse.ok) {
-            const descData = await descResponse.json();
-            if (descData.plain_text) {
-              descricaoHtml = `<p>${descData.plain_text.replace(/\n/g, '<br><br>')}</p>`;
-            }
-          }
-        } catch (e) {
-          console.log(`Sem descrição detalhada para ${productId}`);
+          const link = new URL(urlAfiliado);
+          link.searchParams.set('matt_word', affiliateTag);
+          urlAfiliado = link.toString();
+        } catch {
+          /* mantém o permalink */
         }
-
-        const urlAfiliado = item.permalink;
-        const precoAtual = item.price;
-        const precoAntigo = item.original_price || (precoAtual * 1.15);
-
-        await adminDb.collection("ofertas").add({
-          titulo: item.title,
-          descricao: descricaoHtml,
-          preco: precoAtual,
-          precoAntigo: precoAntigo,
-          loja: "Mercado Livre",
-          imagemUrl: highResImage,
-          urlAfiliado: urlAfiliado,
-          externalId: productId,
-          slug: generateSlug(item.title),
-          categoria: "Smartphones",
-          cupom: null,
-          dataCriacao: new Date(),
-          hot: true 
-        });
-
-        importedCount++;
       }
-    }
 
-    return NextResponse.json({ 
-      status: '✅ MERCADO LIVRE: Sincronização REAL concluída com sucesso!', 
-      novosProdutos: importedCount 
+      return {
+        externalId: String(item.id || ''),
+        titulo: item.title || 'Produto Mercado Livre',
+        descricao: `<p>Produto oficial vendido no Mercado Livre.</p>`,
+        preco: Number(item.price) || 0,
+        precoAntigo: Number(item.original_price) || 0,
+        loja: 'Mercado Livre',
+        imagemUrl: highResImage,
+        urlAfiliado,
+        categoria: categoryTerm === 'Smartphone' ? 'Smartphones' : categoryTerm,
+        hot: true,
+      };
     });
 
+    const result = await syncOffers('mercadolivre', items);
+
+    return NextResponse.json({
+      status: '✅ MERCADO LIVRE: Sincronização concluída com sucesso!',
+      termo: term,
+      novosProdutos: result.novos,
+      atualizados: result.atualizados,
+      semAlteracao: result.iguais,
+      ignorados: result.ignorados,
+      erros: result.erros,
+    });
   } catch (error: any) {
-    console.error("🔥 ERRO NA API DO MERCADO LIVRE:", error);
-    return NextResponse.json({ 
-      error: "Falha na sincronização", 
-      detalhe: error.message || String(error) 
-    }, { status: 500 });
+    console.error('🔥 ERRO NA API DO MERCADO LIVRE:', error);
+    return NextResponse.json({ error: 'Falha na sincronização' }, { status: 500 });
   }
 }

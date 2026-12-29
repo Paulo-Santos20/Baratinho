@@ -1,36 +1,86 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Baratinho
 
-## Getting Started
+Agregador de ofertas e cupons construído com Next.js 16 (App Router), Firebase (Auth + Firestore) e Tailwind CSS v4.
 
-First, run the development server:
+## Funcionalidades
+
+- Home com ofertas em tempo real, filtros (Destaques, Recentes, Menor Preço, Salvos)
+- Página de produto com histórico real de preços, cupom, comentários e produtos relacionados
+- Busca com relevância, filtros, ordenação, visualização em grade/lista e paginação
+- Páginas de categoria, cupons e institucionais (FAQ, Termos, Privacidade)
+- Login com Google, favoritos e comentários (via API Routes autenticadas)
+- Painel administrativo (`/admin/nova` e `/admin/gerenciar`) com criação, edição, exclusão e scraper de links
+- Sincronização de ofertas com Lomadee, Admitad, Awin e Mercado Livre
+- SEO: metadata, Open Graph, JSON-LD, sitemap, robots e páginas 404/erro
+
+## Requisitos
+
+- Node.js 20+
+- Conta/projeto Firebase com Firestore e Google Auth habilitados
+
+## Configuração
+
+1. Instale as dependências:
+
+```bash
+npm install
+```
+
+2. Copie `env.example` para `.env.local` e preencha as variáveis.
+
+3. Publique as regras do Firestore (`firestore.rules`) no console do Firebase ou via CLI:
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+4. Rode o projeto:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Scripts
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Script | Descrição |
+| --- | --- |
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` | Build de produção |
+| `npm run start` | Servidor de produção |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | Verificação de tipos (TypeScript) |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Arquitetura
 
-## Learn More
+- `src/app` — páginas (Server Components) e API Routes
+- `src/components` — componentes de UI (client components quando necessário)
+- `src/lib/firebase-admin.ts` — Admin SDK com inicialização preguiçosa (server)
+- `src/lib/firebase.ts` — SDK web do Firebase (client)
+- `src/lib/offers-server.ts` — consultas e serialização de ofertas para SSR
+- `src/lib/sync.ts` — sincronização compartilhada dos feeds de afiliados
+- `src/lib/admin-auth.ts` — verificação de ID token, admin e cron secret
+- `src/lib/sanitize.ts` — sanitização de HTML dos feeds/descrições
 
-To learn more about Next.js, take a look at the following resources:
+## Segurança
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- Escritas no Firestore (ofertas, favoritos, comentários) passam por API Routes com verificação de ID token
+- Rotas de sincronização exigem `Authorization: Bearer $CRON_SECRET` (ou `x-cron-secret`)
+- Scraper protegido por admin + validação de URL (bloqueia IPs privados, redirecionamentos e portas não padrão)
+- HTML de feeds sanitizado antes de salvar e ao renderizar
+- Preços antigos e histórico de preços só são exibidos com dados reais
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Awin
 
-## Deploy on Vercel
+A sincronização da Awin (`/api/sync/awin`) usa a API oficial de produtos com um Personal Access Token:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- `AWIN_API_TOKEN` — Personal Access Token criado em Awin > Configurações > API credentials
+- `AWIN_PUBLISHER_ID` — ID do publisher (opcional; se vazio, é descoberto via `/accounts`)
+- `AWIN_LOCALE` — locale dos produtos (padrão `pt_BR`)
+- `AWIN_MAX_PRODUCTS` — limite de ofertas por execução (padrão `120`)
+- `AWIN_ADVERTISER_IDS` — opcional, IDs de anunciantes separados por vírgula
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+A rota consulta apenas programas ativos (`relationship=joined`) e gera deep links reais no formato do Link Builder (`awin1.com/cread.php`). O `AWIN_FEED_URL` antigo continua funcionando como fallback quando o token não é configurado.
+
+## Crons
+
+O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure `CRON_SECRET` na Vercel para proteger as rotas `/api/sync/*`. As demais integrações podem ser chamadas manualmente (com o mesmo segredo) ou adicionadas ao `vercel.json`.

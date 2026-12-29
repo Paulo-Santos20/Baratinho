@@ -1,63 +1,54 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
-import { db } from '@/lib/firebase';
-import { collection, query, getDocs, orderBy, where } from 'firebase/firestore';
 import Navbar from '@/components/Navbar';
 import DealCard from '@/components/DealCard';
 import { Heart, Bell, Settings, LogOut, Loader2, HeartCrack, ChevronRight } from 'lucide-react';
+import { authFetch, FAVORITES_CHANGED_EVENT } from '@/lib/api-client';
 
 export default function PerfilPage() {
   const { user, loading, logout } = useAuth();
   const router = useRouter();
-  
+
   const [activeTab, setActiveTab] = useState('salvos');
   const [savedDeals, setSavedDeals] = useState<any[]>([]);
   const [isLoadingDeals, setIsLoadingDeals] = useState(true);
+  const [erro, setErro] = useState('');
 
-  // Proteção de Rota: Redireciona se não estiver logado
   useEffect(() => {
     if (!loading && !user) {
-      router.push('/');
+      router.replace('/');
     }
   }, [user, loading, router]);
 
-  // Busca EXATAMENTE as ofertas onde o ID do usuário está dentro do array "likes"
-  useEffect(() => {
-    const fetchSavedDeals = async () => {
-      if (!user) return;
-      setIsLoadingDeals(true);
-      try {
-        // PERFORMANCE TOTAL: O Firebase já filtra lá no servidor, economizando sua banda!
-        const q = query(
-          collection(db, "ofertas"), 
-          where("likes", "array-contains", user.uid),
-          orderBy("dataCriacao", "desc")
-        );
-        
-        const snapshot = await getDocs(q);
-        
-        const favoritosDoUsuario = snapshot.docs.map(doc => {
-          const data = doc.data();
-          return { 
-            id: doc.id, 
-            ...data,
-            dataCriacao: data.dataCriacao?.toMillis ? data.dataCriacao.toMillis() : Date.now()
-          };
-        });
-
-        setSavedDeals(favoritosDoUsuario);
-      } catch (error) {
-        console.error("Erro ao buscar salvos:", error);
-      } finally {
-        setIsLoadingDeals(false);
-      }
-    };
-
-    fetchSavedDeals();
+  const fetchSavedDeals = useCallback(async () => {
+    if (!user) return;
+    setIsLoadingDeals(true);
+    setErro('');
+    try {
+      const response = await authFetch('/api/favoritos');
+      if (!response.ok) throw new Error('Falha ao carregar ofertas salvas.');
+      const data = await response.json();
+      setSavedDeals(data.ofertas || []);
+    } catch (error) {
+      console.error('Erro ao buscar salvos:', error);
+      setErro('Não foi possível carregar suas ofertas salvas. Tente novamente.');
+    } finally {
+      setIsLoadingDeals(false);
+    }
   }, [user]);
+
+  useEffect(() => {
+    if (user) fetchSavedDeals();
+  }, [user, fetchSavedDeals]);
+
+  useEffect(() => {
+    const handler = () => fetchSavedDeals();
+    window.addEventListener(FAVORITES_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(FAVORITES_CHANGED_EVENT, handler);
+  }, [fetchSavedDeals]);
 
   const handleLogout = async () => {
     await logout();
@@ -76,19 +67,21 @@ export default function PerfilPage() {
     <div className="min-h-screen bg-[#F8FAFC]">
       <Navbar />
 
-      <main className="container mx-auto px-4 pt-28 pb-24 md:pb-12 max-w-6xl">
-        
+      <main className="container mx-auto px-4 pt-24 md:pt-28 pb-24 md:pb-12 max-w-6xl">
         <div className="flex flex-col md:flex-row gap-8">
-          
-          {/* MENU LATERAL DO PERFIL */}
           <aside className="w-full md:w-80 flex-shrink-0">
             <div className="bg-white rounded-[2rem] p-6 shadow-sm border border-slate-100 mb-6 flex flex-col items-center text-center">
               <div className="w-24 h-24 rounded-full p-1 border-4 border-orange-100 mb-4">
-                <img src={user.photoURL || "https://placehold.co/200x200"} alt={user.displayName || "Usuário"} className="w-full h-full rounded-full object-cover" />
+                <img
+                  src={user.photoURL || 'https://placehold.co/200x200'}
+                  alt={user.displayName || 'Usuário'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full rounded-full object-cover"
+                />
               </div>
-              <h1 className="text-xl font-black text-slate-800">{user.displayName}</h1>
-              <p className="text-sm font-medium text-slate-500 mb-6">{user.email}</p>
-              
+              <h1 className="text-xl font-black text-slate-800">{user.displayName || 'Usuário'}</h1>
+              <p className="text-sm font-medium text-slate-500 mb-6 break-all">{user.email}</p>
+
               <div className="w-full flex gap-2">
                 <div className="flex-1 bg-slate-50 rounded-2xl p-3 border border-slate-100">
                   <span className="block text-2xl font-black text-orange-500">{savedDeals.length}</span>
@@ -102,26 +95,26 @@ export default function PerfilPage() {
             </div>
 
             <nav className="bg-white rounded-[2rem] p-3 shadow-sm border border-slate-100 flex flex-col gap-1">
-              <MenuButton 
-                active={activeTab === 'salvos'} 
-                onClick={() => setActiveTab('salvos')} 
-                icon={<Heart size={20} className={activeTab === 'salvos' ? "fill-orange-500" : ""} />} 
-                label="Ofertas Salvas" 
+              <MenuButton
+                active={activeTab === 'salvos'}
+                onClick={() => setActiveTab('salvos')}
+                icon={<Heart size={20} className={activeTab === 'salvos' ? 'fill-orange-500' : ''} />}
+                label="Ofertas Salvas"
               />
-              <MenuButton 
-                active={activeTab === 'alertas'} 
-                onClick={() => setActiveTab('alertas')} 
-                icon={<Bell size={20} />} 
-                label="Meus Alertas" 
+              <MenuButton
+                active={activeTab === 'alertas'}
+                onClick={() => setActiveTab('alertas')}
+                icon={<Bell size={20} />}
+                label="Meus Alertas"
               />
-              <MenuButton 
-                active={activeTab === 'configuracoes'} 
-                onClick={() => setActiveTab('configuracoes')} 
-                icon={<Settings size={20} />} 
-                label="Configurações" 
+              <MenuButton
+                active={activeTab === 'configuracoes'}
+                onClick={() => setActiveTab('configuracoes')}
+                icon={<Settings size={20} />}
+                label="Configurações"
               />
               <div className="h-px bg-slate-100 my-2 mx-4"></div>
-              <button 
+              <button
                 onClick={handleLogout}
                 className="w-full flex items-center justify-between p-4 rounded-xl font-bold text-red-500 hover:bg-red-50 transition-colors"
               >
@@ -132,25 +125,36 @@ export default function PerfilPage() {
             </nav>
           </aside>
 
-          {/* ÁREA DE CONTEÚDO PRINCIPAL */}
-          <div className="flex-grow">
-            
+          <div className="flex-grow min-w-0">
             {activeTab === 'salvos' && (
               <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-2xl font-black text-slate-800">Minhas Pechinchas</h2>
                 </div>
 
+                {erro && (
+                  <div role="alert" className="mb-4 p-4 rounded-xl bg-red-50 border border-red-100 text-red-600 text-sm font-medium">
+                    {erro}
+                  </div>
+                )}
+
                 {isLoadingDeals ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {[1, 2, 3].map(n => <div key={n} className="h-96 bg-slate-200/60 animate-pulse rounded-[2rem]" />)}
+                    {[1, 2, 3].map((n) => (
+                      <div key={n} className="h-96 bg-slate-200/60 animate-pulse rounded-[2rem]" />
+                    ))}
                   </div>
                 ) : savedDeals.length === 0 ? (
                   <div className="bg-white rounded-[2.5rem] p-12 text-center flex flex-col items-center justify-center border border-slate-100 shadow-sm min-h-[400px]">
                     <HeartCrack size={64} className="text-slate-200 mb-6" strokeWidth={1.5} />
                     <h2 className="text-2xl font-black text-slate-800 mb-3">Nenhuma oferta salva</h2>
-                    <p className="text-slate-500 font-medium max-w-sm mb-8">Você ainda não guardou nenhuma pechincha. Volte para a página inicial e clique no coração para salvar suas favoritas aqui.</p>
-                    <button onClick={() => router.push('/')} className="bg-slate-900 text-white font-bold py-3.5 px-8 rounded-2xl hover:bg-slate-800 transition-colors">
+                    <p className="text-slate-500 font-medium max-w-sm mb-8">
+                      Você ainda não guardou nenhuma pechincha. Volte para a página inicial e clique no coração para salvar suas favoritas aqui.
+                    </p>
+                    <button
+                      onClick={() => router.push('/')}
+                      className="bg-slate-900 text-white font-bold py-3.5 px-8 rounded-2xl hover:bg-slate-800 transition-colors"
+                    >
                       Explorar Ofertas
                     </button>
                   </div>
@@ -168,10 +172,10 @@ export default function PerfilPage() {
               <div className="bg-white rounded-[2.5rem] p-12 text-center flex flex-col items-center justify-center border border-slate-100 shadow-sm min-h-[400px] animate-in fade-in">
                 <Bell size={64} className="text-slate-200 mb-6" strokeWidth={1.5} />
                 <h2 className="text-2xl font-black text-slate-800 mb-3">Alertas Inteligentes</h2>
-                <p className="text-slate-500 font-medium max-w-sm mb-6">Em breve! Você poderá avisar ao nosso robô: "Quero um iPhone por R$3.000" e ele te enviará um WhatsApp assim que encontrar.</p>
-                <div className="bg-orange-50 text-orange-600 font-bold px-4 py-2 rounded-lg text-sm">
-                  Funcionalidade em desenvolvimento
-                </div>
+                <p className="text-slate-500 font-medium max-w-sm mb-6">
+                  Em breve! Você poderá avisar ao nosso robô: &ldquo;Quero um iPhone por R$3.000&rdquo; e ele te avisará assim que encontrar.
+                </p>
+                <div className="bg-orange-50 text-orange-600 font-bold px-4 py-2 rounded-lg text-sm">Funcionalidade em desenvolvimento</div>
               </div>
             )}
 
@@ -181,17 +185,28 @@ export default function PerfilPage() {
                 <div className="space-y-6 max-w-md">
                   <div>
                     <label className="block text-sm font-bold text-slate-700 mb-2">Nome de Exibição</label>
-                    <input type="text" disabled value={user.displayName || ''} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-600 font-medium outline-none" />
+                    <input
+                      type="text"
+                      disabled
+                      value={user.displayName || ''}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-600 font-medium outline-none"
+                    />
                   </div>
                   <div>
                     <label className="block text-sm font-bold text-slate-700 mb-2">E-mail Cadastrado</label>
-                    <input type="email" disabled value={user.email || ''} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-600 font-medium outline-none" />
+                    <input
+                      type="email"
+                      disabled
+                      value={user.email || ''}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-600 font-medium outline-none"
+                    />
                   </div>
-                  <p className="text-xs text-slate-400 font-medium mt-4">Sua conta está vinculada de forma segura através do Google. Não é possível alterar a senha por aqui.</p>
+                  <p className="text-xs text-slate-400 font-medium mt-4">
+                    Sua conta está vinculada de forma segura através do Google. Não é possível alterar a senha por aqui.
+                  </p>
                 </div>
               </div>
             )}
-
           </div>
         </div>
       </main>
@@ -199,20 +214,28 @@ export default function PerfilPage() {
   );
 }
 
-function MenuButton({ active, icon, label, onClick }: { active: boolean, icon: React.ReactNode, label: string, onClick: () => void }) {
+function MenuButton({
+  active,
+  icon,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
   return (
-    <button 
+    <button
       onClick={onClick}
       className={`w-full flex items-center justify-between p-4 rounded-xl font-bold transition-all ${
-        active 
-          ? 'bg-orange-50 text-orange-600' 
-          : 'text-slate-600 hover:bg-slate-50'
+        active ? 'bg-orange-50 text-orange-600' : 'text-slate-600 hover:bg-slate-50'
       }`}
     >
       <div className="flex items-center gap-3">
         {icon} {label}
       </div>
-      <ChevronRight size={16} className={active ? "text-orange-500" : "text-slate-300"} />
+      <ChevronRight size={16} className={active ? 'text-orange-500' : 'text-slate-300'} />
     </button>
   );
 }

@@ -1,0 +1,23 @@
+rules_version = '2';
+
+// Regras do Firestore para o Baratinho.
+// Todas as escritas em "ofertas" e "comentarios" acontecem via API Routes
+// usando o Firebase Admin SDK (que ignora estas regras).
+// O cliente só tem permissão de leitura pública.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /ofertas/{ofertaId} {
+      allow read: if true;
+      allow write: if false;
+
+      match /comentarios/{comentarioId} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
