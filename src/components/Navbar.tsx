@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Searchbar from './Searchbar';
 import { Menu, UserCircle, LogOut, ShieldAlert, X, Heart, LayoutDashboard, PlusCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import LogoMark from './LogoMark';
 
 const ADMIN_EMAIL = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'crossbrasil2018@gmail.com').toLowerCase();
 
@@ -37,10 +38,8 @@ export default function Navbar() {
 
         {/* LOGO */}
         <Link href="/" className="flex items-center gap-2 flex-shrink-0 group" aria-label="Baratinho - Início">
-          <div className="bg-orange-500 text-white p-2 rounded-xl group-hover:bg-orange-600 transition-colors shadow-sm">
-            <span className="font-black text-xl leading-none">B</span>
-          </div>
-          <span className="font-black text-2xl tracking-tighter text-slate-900 hidden lg:block group-hover:text-orange-500 transition-colors">
+          <LogoMark className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl shadow-sm shadow-orange-500/20 transition-transform group-hover:scale-105" />
+          <span className="font-black text-xl sm:text-2xl tracking-tighter text-slate-900 hidden sm:block group-hover:text-orange-500 transition-colors">
             Baratinho<span className="text-orange-500">.</span>
           </span>
         </Link>

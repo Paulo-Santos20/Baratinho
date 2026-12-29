@@ -38,8 +38,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const descricaoLimpa = deal.descricao
     ? `${stripHtml(deal.descricao).slice(0, 157)}...`
     : `Confira essa super oferta no ${SITE_NAME} por apenas ${precoFormatado}! Corra antes que acabe.`;
-  const image = deal.imagemUrl || 'https://placehold.co/800x800/f8fafc/f97316?text=Baratinho';
-  const url = `${getSiteUrl()}/p/${deal.slug || slug}`;
+  const siteUrl = getSiteUrl();
+  const image = deal.imagemUrl || `${siteUrl}/og-image.png`;
+  const url = `${siteUrl}/p/${deal.slug || slug}`;
 
   return {
     title: `${deal.titulo} por ${precoFormatado}`,

@@ -1,7 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
-import { Flame, Smartphone, ShieldCheck, Mail, Zap } from 'lucide-react';
+import { Smartphone, ShieldCheck, Mail, Zap } from 'lucide-react';
 import { getWhatsappUrl } from '@/lib/site';
+import LogoMark from './LogoMark';
 
 export default function Footer() {
   const anoAtual = new Date().getFullYear();
@@ -13,10 +14,10 @@ export default function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-16">
           <div className="flex flex-col items-start">
             <Link href="/" className="flex items-center gap-2 mb-6 group" aria-label="Baratinho - Início">
-              <div className="bg-orange-500 p-2.5 rounded-xl group-hover:bg-orange-600 transition-colors shadow-lg shadow-orange-200">
-                <Flame size={24} className="text-white" strokeWidth={2.5} />
-              </div>
-              <span className="text-2xl font-black text-slate-900 tracking-tight">Baratinho</span>
+              <LogoMark className="w-11 h-11 rounded-xl shadow-lg shadow-orange-200 transition-transform group-hover:scale-105" />
+              <span className="text-2xl font-black text-slate-900 tracking-tight">
+                Baratinho<span className="text-orange-500">.</span>
+              </span>
             </Link>
             <p className="text-slate-500 text-sm font-medium leading-relaxed mb-6">
               O seu radar de ofertas em tempo real. Garimpamos os maiores descontos da internet para você economizar de verdade, todos os dias.
