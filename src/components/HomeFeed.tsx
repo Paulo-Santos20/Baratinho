@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { getFirebaseDb } from '@/lib/firebase';
 import { collection, query, orderBy, onSnapshot, limit } from 'firebase/firestore';
-import { Flame, Clock, TrendingDown, Heart, Grid, User, Ticket, Star, HeartCrack } from 'lucide-react';
+import { Flame, Clock, TrendingDown, Heart, Grid, User, Ticket, Star, HeartCrack, ChevronLeft, ChevronRight } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import DealCard from '@/components/DealCard';
 import { useAuth } from '@/contexts/AuthContext';
@@ -14,6 +14,20 @@ import { COMMON_CATEGORIES, normalizeCategory } from '@/lib/categories';
 import type { OfertaSerializada } from '@/lib/offers-server';
 
 const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
+const FEED_LIMIT = 120;
+const PAGE_SIZE = 20;
+
+function getPageNumbers(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages: (number | 'ellipsis')[] = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push('ellipsis');
+  for (let i = start; i <= end; i++) pages.push(i);
+  if (end < total - 1) pages.push('ellipsis');
+  pages.push(total);
+  return pages;
+}
 
 const STORIES = [
   { label: 'Destaques', icon: '⭐', color: 'bg-amber-400', href: '/busca?sort=destaques' },
@@ -33,12 +47,19 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   const [loadingSaved, setLoadingSaved] = useState(false);
   const [activeFilter, setActiveFilter] = useState('destaques');
   const [feedError, setFeedError] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const feedTopRef = useRef<HTMLDivElement>(null);
+
+  const changeFilter = (filter: string) => {
+    setActiveFilter(filter);
+    setCurrentPage(1);
+  };
 
   // Atualiza em tempo real quando o banco muda (usa os dados do SSR como base)
   useEffect(() => {
     let unsubscribe = () => {};
     try {
-      const q = query(collection(getFirebaseDb(), 'ofertas'), orderBy('dataCriacao', 'desc'), limit(60));
+      const q = query(collection(getFirebaseDb(), 'ofertas'), orderBy('dataCriacao', 'desc'), limit(FEED_LIMIT));
 
       unsubscribe = onSnapshot(
         q,
@@ -135,7 +156,7 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
       return;
     }
 
-    const result = [...allDeals];
+    const result = allDeals.filter((deal: any) => deal.ativa !== false);
     const now = Date.now();
 
     if (activeFilter === 'destaques') {
@@ -155,8 +176,22 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
       result.sort((a, b) => (a.preco || 0) - (b.preco || 0));
     }
 
-    setDisplayDeals(result.slice(0, 20));
+    setDisplayDeals(result);
   }, [allDeals, activeFilter, user, savedDeals]);
+
+  const totalPages = Math.max(1, Math.ceil(displayDeals.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageDeals = useMemo(
+    () => displayDeals.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [displayDeals, safePage]
+  );
+
+  const goToPage = (page: number) => {
+    setCurrentPage(Math.min(Math.max(1, page), totalPages));
+    requestAnimationFrame(() => {
+      feedTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const hoteis = [...allDeals]
     .filter((d) => d.ativa !== false)
@@ -207,30 +242,30 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
             icon={<Star size={16} className={activeFilter === 'destaques' ? 'fill-current' : ''} />}
             label="Destaques"
             active={activeFilter === 'destaques'}
-            onClick={() => setActiveFilter('destaques')}
+            onClick={() => changeFilter('destaques')}
           />
           <FilterBtn
             icon={<Clock size={16} />}
             label="Recentes"
             active={activeFilter === 'recentes'}
-            onClick={() => setActiveFilter('recentes')}
+            onClick={() => changeFilter('recentes')}
           />
           <FilterBtn
             icon={<TrendingDown size={16} />}
             label="Menor Preço"
             active={activeFilter === 'menor'}
-            onClick={() => setActiveFilter('menor')}
+            onClick={() => changeFilter('menor')}
           />
           <FilterBtn
             icon={<Heart size={16} className={activeFilter === 'salvos' ? 'fill-current' : ''} />}
             label="Salvos"
             active={activeFilter === 'salvos'}
-            onClick={() => setActiveFilter('salvos')}
+            onClick={() => changeFilter('salvos')}
           />
         </div>
 
         <div className="flex flex-col lg:flex-row gap-8">
-          <div className="flex-grow">
+          <div className="flex-grow" ref={feedTopRef}>
             {loading || (activeFilter === 'salvos' && loadingSaved) ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
@@ -270,11 +305,71 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                {displayDeals.map((deal: any) => (
-                  <DealCard key={deal.id} deal={deal} />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  {pageDeals.map((deal: any) => (
+                    <DealCard key={deal.id} deal={deal} />
+                  ))}
+                </div>
+
+                {totalPages > 1 && (
+                  <nav
+                    className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mt-10"
+                    aria-label="Paginação das ofertas"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => goToPage(safePage - 1)}
+                      disabled={safePage <= 1}
+                      aria-label="Página anterior"
+                      className="flex items-center gap-1 px-3 sm:px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-600 hover:border-orange-300 hover:text-orange-600 transition-colors disabled:bg-slate-50 disabled:border-slate-100 disabled:text-slate-300 disabled:cursor-not-allowed disabled:hover:border-slate-100 disabled:hover:text-slate-300"
+                    >
+                      <ChevronLeft size={16} />
+                      <span className="hidden sm:inline">Anterior</span>
+                    </button>
+
+                    {getPageNumbers(safePage, totalPages).map((page, index) =>
+                      page === 'ellipsis' ? (
+                        <span key={`ellipsis-${index}`} className="px-1 text-sm font-bold text-slate-400">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={page}
+                          type="button"
+                          onClick={() => goToPage(page)}
+                          aria-label={`Ir para a página ${page}`}
+                          aria-current={page === safePage ? 'page' : undefined}
+                          className={`min-w-[40px] h-[40px] px-2 rounded-xl text-sm font-black transition-colors ${
+                            page === safePage
+                              ? 'bg-orange-500 text-white shadow-md shadow-orange-500/25'
+                              : 'bg-white border border-slate-200 text-slate-600 hover:border-orange-300 hover:text-orange-600'
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      )
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => goToPage(safePage + 1)}
+                      disabled={safePage >= totalPages}
+                      aria-label="Próxima página"
+                      className="flex items-center gap-1 px-3 sm:px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-600 hover:border-orange-300 hover:text-orange-600 transition-colors disabled:bg-slate-50 disabled:border-slate-100 disabled:text-slate-300 disabled:cursor-not-allowed disabled:hover:border-slate-100 disabled:hover:text-slate-300"
+                    >
+                      <span className="hidden sm:inline">Próxima</span>
+                      <ChevronRight size={16} />
+                    </button>
+                  </nav>
+                )}
+
+                {totalPages > 1 && (
+                  <p className="text-center text-xs font-bold text-slate-400 mt-3">
+                    Página {safePage} de {totalPages} · {displayDeals.length} ofertas
+                  </p>
+                )}
+              </>
             )}
           </div>
 
@@ -356,7 +451,7 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
           <Flame size={28} />
         </Link>
         <button
-          onClick={() => setActiveFilter('salvos')}
+          onClick={() => changeFilter('salvos')}
           className="flex flex-col items-center gap-1.5 text-slate-400 hover:text-orange-500 transition-colors"
         >
           <Heart size={24} />
