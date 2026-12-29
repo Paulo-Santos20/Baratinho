@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ShoppingBag, Heart, MessageCircle, X, UserCircle, Clock, Tag, ShieldCheck, TrendingDown } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { authFetch, notifyFavoritesChanged } from '@/lib/api-client';
+import StoreLogo from '@/components/StoreLogo';
 
 // ENGRENAGEM DE TEMPO
 const formatTimeAgo = (dateInput: any) => {
@@ -31,12 +32,6 @@ const formatTimeAgo = (dateInput: any) => {
   const diffInDays = Math.floor(diffInHours / 24);
   return `Há ${diffInDays} dias`;
 };
-
-function getStoreDomain(deal: any): string {
-  if (deal.lojaUrl) return deal.lojaUrl;
-  const name = (deal.loja || '').toLowerCase().replace(/\s+/g, '');
-  return name ? `${name}.com` : '';
-}
 
 export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewMode?: 'grid' | 'list' }) {
   const { user, signInWithGoogle } = useAuth();
@@ -118,8 +113,6 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
   };
 
   const isList = viewMode === 'list';
-  const domain = getStoreDomain(deal);
-  const logoUrl = deal.lojaLogoUrl || (domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64` : '');
 
   return (
     <>
@@ -169,20 +162,8 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
 
         <div className={`flex flex-col flex-grow p-4 min-w-0 ${isList ? 'justify-between' : ''}`}>
           <Link href={linkDestino} className="block flex-grow">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-5 h-5 rounded-full overflow-hidden flex-shrink-0 border border-slate-100 bg-white p-0.5">
-                {logoUrl && (
-                  <img
-                    src={logoUrl}
-                    alt=""
-                    loading="lazy"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
-                    className="w-full h-full object-contain"
-                  />
-                )}
-              </div>
+            <div className="flex items-center gap-2.5 mb-2">
+              <StoreLogo deal={deal} size="sm" className="shadow-sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1">
                   <span className="text-[10px] font-bold text-slate-700 truncate block leading-none">{deal.loja || 'Loja Parceira'}</span>

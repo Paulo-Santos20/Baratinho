@@ -8,6 +8,7 @@ import DealCard from '@/components/DealCard';
 import CouponCopy from '@/components/CouponCopy';
 import ShareButtons from '@/components/ShareButtons';
 import PriceChartLazy from '@/components/PriceChartLazy';
+import StoreLogo from '@/components/StoreLogo';
 import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw } from 'lucide-react';
 import { getOfferBySlug, getRelatedOffers } from '@/lib/offers-server';
 import { sanitizeHtml, stripHtml } from '@/lib/sanitize';
@@ -161,7 +162,8 @@ export default async function ProductPage({ params }: PageProps) {
             <div className="bg-white rounded-[2.5rem] p-6 md:p-8 border border-slate-100 shadow-sm flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                 <div className="flex items-center gap-3">
-                  <span className="bg-orange-100 text-orange-600 font-black text-xs uppercase tracking-widest px-3 py-1.5 rounded-lg">
+                  <span className="inline-flex items-center gap-2 bg-orange-100 text-orange-600 font-black text-xs uppercase tracking-widest pl-1.5 pr-3 py-1.5 rounded-xl">
+                    <StoreLogo deal={deal} size="sm" className="border-white/60" />
                     {deal.loja || 'Loja Parceira'}
                   </span>
                   {tempoAtras && (
