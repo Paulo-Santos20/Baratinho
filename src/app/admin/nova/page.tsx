@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { Search, Loader2, Save, Image as ImageIcon, Link as LinkIcon, Tag, AlertCircle, CheckCircle2, ArrowLeft, ShieldCheck, LayoutDashboard, Activity } from 'lucide-react';
+import { Search, Loader2, Save, Image as ImageIcon, Link as LinkIcon, Tag, AlertCircle, CheckCircle2, ArrowLeft, ShieldCheck, LayoutDashboard, Activity, KeyRound } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { authFetch } from '@/lib/api-client';
@@ -143,6 +143,12 @@ export default function NovaOfertaAdmin() {
               className="text-slate-200 hover:text-white flex items-center gap-2 font-bold text-sm bg-white/10 px-3 py-2 rounded-xl transition-colors"
             >
               <LayoutDashboard size={18} /> Gerenciar Ofertas
+            </Link>
+            <Link
+              href="/admin/tokens"
+              className="text-slate-200 hover:text-white flex items-center gap-2 font-bold text-sm bg-white/10 px-3 py-2 rounded-xl transition-colors"
+            >
+              <KeyRound size={18} /> Tokens da API
             </Link>
             <div className="hidden sm:flex items-center gap-2 text-emerald-400 font-bold text-sm bg-emerald-400/10 px-3 py-1.5 rounded-full">
               <ShieldCheck size={18} /> Admin

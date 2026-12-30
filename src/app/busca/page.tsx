@@ -6,6 +6,7 @@ import Navbar from '@/components/Navbar';
 import SearchAlertButton from '@/components/SearchAlertButton';
 import { Filter, LayoutGrid, List as ListIcon, Star, Clock, TrendingDown, ToggleLeft, ToggleRight, HeartCrack, Sparkles, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getRecentOffers, type OfertaSerializada } from '@/lib/offers-server';
+import { consultarOfertas } from '@/lib/offers-query';
 import { getSiteUrl } from '@/lib/site';
 
 const PAGE_SIZE = 24;
@@ -25,17 +26,6 @@ export async function generateMetadata({
   };
 }
 
-function normalizeText(value: string): string {
-  return (value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 export default async function BuscaPage({
   searchParams,
 }: {
@@ -43,7 +33,6 @@ export default async function BuscaPage({
 }) {
   const resolvedParams = await searchParams;
   const termoBusca = (resolvedParams.q || '').toString().slice(0, 100);
-  const termosFormatados = normalizeText(termoBusca).split(/\s+/).filter((t) => t.length > 0);
 
   const viewMode = resolvedParams.view === 'list' ? 'list' : 'grid';
   const defaultSort = termoBusca ? 'relevancia' : 'recentes';
@@ -73,58 +62,17 @@ export default async function BuscaPage({
     erroCarregamento = true;
   }
 
-  let resultados = ocultarEncerradas ? todasOfertas.filter((oferta) => oferta.ativa !== false) : [...todasOfertas];
-
-  if (termosFormatados.length > 0) {
-    resultados = resultados.filter((oferta) => {
-      const textoCompleto = normalizeText(`${oferta.titulo || ''} ${oferta.loja || ''} ${oferta.categoria || ''}`);
-      return termosFormatados.every((termo) => textoCompleto.includes(termo));
-    });
-  }
-
-  const calcularRelevancia = (oferta: OfertaSerializada, termos: string[]) => {
-    let score = 0;
-    const tituloNormalizado = normalizeText(oferta.titulo || '');
-    const categoriaNormalizada = normalizeText(oferta.categoria || '');
-
-    termos.forEach((termo) => {
-      if (categoriaNormalizada === termo || categoriaNormalizada.includes(termo)) score += 50;
-
-      try {
-        const regexPalavraExata = new RegExp(`\\b${escapeRegExp(termo)}\\b`, 'i');
-        if (regexPalavraExata.test(tituloNormalizado)) score += 30;
-        else if (tituloNormalizado.includes(termo)) score += 10;
-      } catch {
-        if (tituloNormalizado.includes(termo)) score += 10;
-      }
-    });
-
-    if (oferta.hot) score += 5;
-    score += (oferta.comentarios || 0) * 2 + (oferta.likesCount || 0);
-
-    return score;
-  };
-
-  resultados.sort((a, b) => {
-    if (sortBy === 'relevancia') {
-      const relA = calcularRelevancia(a, termosFormatados);
-      const relB = calcularRelevancia(b, termosFormatados);
-      if (relA !== relB) return relB - relA;
-      return b.dataCriacao - a.dataCriacao;
-    }
-    if (sortBy === 'menor_preco') return a.preco - b.preco;
-    if (sortBy === 'destaques') {
-      const notaDiff = (b.nota || 0) - (a.nota || 0);
-      if (notaDiff !== 0) return notaDiff;
-      return b.dataCriacao - a.dataCriacao;
-    }
-    return b.dataCriacao - a.dataCriacao;
+  const consulta = consultarOfertas(todasOfertas, {
+    q: termoBusca,
+    ordem: sortBy,
+    ocultarEncerradas,
+    pagina: resolvedParams.page,
+    porPagina: PAGE_SIZE,
   });
-
-  const totalResultados = resultados.length;
-  const totalPages = Math.max(1, Math.ceil(totalResultados / PAGE_SIZE));
-  const currentPage = Math.min(Math.max(1, parseInt(resolvedParams.page || '1', 10) || 1), totalPages);
-  const pageItems = resultados.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const totalResultados = consulta.total;
+  const totalPages = consulta.totalPaginas;
+  const currentPage = consulta.pagina;
+  const pageItems = consulta.itens;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC]">

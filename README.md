@@ -189,8 +189,28 @@ O canal Telegram envia ofertas publicadas para um canal usando a Bot API oficial
 - Categorias e páginas de produto usam ISR de 30 minutos; `/api/health` tem cache de 5 minutos; o sitemap usa o mesmo cache público.
 - `firestore.rules` bloqueia leitura direta de `ofertas` pelo cliente (mantém apenas comentários), evitando consumo acidental da cota gratuita. Ao alterar as regras, publique com `firebase deploy --only firestore:rules`.
 
+## API v1 e servidor MCP (tokens)
+
+- Crie e revogue tokens em `/admin/tokens` (login de admin). O valor completo `brt_live_...` aparece **uma única vez** na criação; no Firestore (`apiTokens`) ficam apenas o hash SHA-256, o prefixo, o escopo (`read`), datas e o administrador que criou. Revogar marca `ativo: false` e invalida o token na hora.
+- Autenticação: `Authorization: Bearer brt_live_...`. Sem token, token inválido ou revogado retorna `401`. Limite em memória de 60 requisições/minuto por token (e 120/minuto por IP contra tentativas inválidas), por instância serverless — não é um limite distribuído global.
+- Endpoints JSON somente com ofertas públicas (publicadas, ativas e não expiradas), com cache público de 30 minutos:
+  - `GET /api/v1/ofertas?q=&categoria=&loja=&ordem=recentes|nota|menor_preco&limite=20&pagina=1` (`limite` máximo 50; filtros/ordenação compartilhados com `/busca` via `src/lib/offers-query.ts`);
+  - `GET /api/v1/ofertas/[slug]` (detalhe + ofertas do mesmo produto em outras lojas);
+  - `GET /api/v1/cupons?loja=` (cupons ativos);
+  - `GET /api/v1/status` (saúde do sync, contadores e commit).
+- **MCP** em `POST /api/mcp` (JSON-RPC 2.0 sobre HTTP, resposta JSON, sem SSE no MVP): métodos `initialize`, `ping`, `tools/list` e `tools/call` com as ferramentas `buscar_ofertas`, `obter_oferta`, `listar_cupons` e `status_site`. Exemplo:
+
+```bash
+curl -X POST https://baratinho.vercel.app/api/mcp \
+  -H "Authorization: Bearer brt_live_SEU_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"buscar_ofertas","arguments":{"q":"ssd","limite":5}}}'
+```
+
+  No Claude Code: `claude mcp add --transport http baratinho https://baratinho.vercel.app/api/mcp --header "Authorization: Bearer brt_live_SEU_TOKEN"`.
+
 ## Inspirações open source
 
-- [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`) e para a limpeza/geração de títulos (adaptada conceitualmente em `src/lib/title-clean.ts` e `src/lib/ai.ts`).
+- [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`), para a limpeza/geração de títulos (adaptada conceitualmente em `src/lib/title-clean.ts` e `src/lib/ai.ts`) e para a estrutura de tokens/API/MCP (reimplementada em `src/lib/api-token-auth.ts`, `src/lib/mcp-server.ts` e rotas `/api/v1/*` e `/api/mcp`).
 - [jez500/pricebuddy](https://github.com/jez500/pricebuddy) (GPL-3.0) — apenas inspiração conceitual para comparação entre varejistas e preço unitário; nenhum código foi adaptado.
 - [Cybrarist/Discount-Bandit](https://github.com/Cybrarist/Discount-Bandit) (sem licença) — apenas inspiração conceitual; nenhum código foi adaptado.
