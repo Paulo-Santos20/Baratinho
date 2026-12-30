@@ -11,6 +11,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { authFetch, FAVORITES_CHANGED_EVENT } from '@/lib/api-client';
 import { getWhatsappUrl } from '@/lib/site';
 import { COMMON_CATEGORIES, normalizeCategory } from '@/lib/categories';
+import { avaliarTrust } from '@/lib/price-trust';
 import type { OfertaSerializada } from '@/lib/offers-server';
 
 const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
@@ -91,7 +92,7 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
               dataCriacaoFormatada = new Date(data.dataCriacao).getTime();
             }
           }
-          return {
+          const mapped = {
             id: doc.id,
             ...data,
             dataCriacao: dataCriacaoFormatada,
@@ -102,6 +103,15 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
                   data: h.data?.toMillis ? h.data.toMillis() : new Date(h.data).getTime(),
                 }))
               : [],
+          };
+          // Recalcula nota e veredito a partir dos fatos, sem depender do cache do Firestore.
+          const trust = avaliarTrust(mapped as any, Date.now());
+          return {
+            ...mapped,
+            nota: trust.nota.nota,
+            notaPartes: trust.nota.partes,
+            descontoInfo: trust.desconto,
+            precoComum: trust.desconto.comum,
           };
         });
         setAllDeals(dealsArray);
@@ -175,18 +185,12 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
     const result = allDeals.filter(
       (deal: any) => deal.ativa !== false && (Number(deal.dataCriacao) || 0) <= nowTick
     );
-    const now = nowTick;
-
     if (activeFilter === 'destaques') {
       result.sort((a, b) => {
-        const getScore = (deal: any) => {
-          const hoursOld = Math.max(0, (now - deal.dataCriacao) / (1000 * 60 * 60));
-          const discountPct =
-            deal.precoAntigo > deal.preco ? ((deal.precoAntigo - deal.preco) / deal.precoAntigo) * 100 : 0;
-          const interactions = (deal.comentarios || 0) * 2 + (deal.likesCount || 0);
-          return discountPct + interactions - hoursOld * 1.5;
-        };
-        return getScore(b) - getScore(a);
+        const notaA = typeof a.nota === 'number' ? a.nota : 0;
+        const notaB = typeof b.nota === 'number' ? b.nota : 0;
+        if (notaB !== notaA) return notaB - notaA;
+        return (b.dataCriacao || 0) - (a.dataCriacao || 0);
       });
     } else if (activeFilter === 'recentes') {
       result.sort((a, b) => b.dataCriacao - a.dataCriacao);
@@ -214,9 +218,10 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   const hoteis = [...allDeals]
     .filter((d) => d.ativa !== false && (Number(d.dataCriacao) || 0) <= nowTick)
     .sort((a, b) => {
-      const descA = a.precoAntigo > a.preco ? (a.precoAntigo - a.preco) / a.precoAntigo : 0;
-      const descB = b.precoAntigo > b.preco ? (b.precoAntigo - b.preco) / b.precoAntigo : 0;
-      return descB - descA;
+      const notaA = typeof a.nota === 'number' ? a.nota : 0;
+      const notaB = typeof b.nota === 'number' ? b.nota : 0;
+      if (notaB !== notaA) return notaB - notaA;
+      return (b.dataCriacao || 0) - (a.dataCriacao || 0);
     })
     .slice(0, 4);
 

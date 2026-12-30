@@ -87,3 +87,15 @@ A rota consulta apenas programas ativos (`relationship=joined`), percorre vária
 ## Crons
 
 O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure `CRON_SECRET` na Vercel para proteger as rotas `/api/sync/*`. As demais integrações podem ser chamadas manualmente (com o mesmo segredo) ou adicionadas ao `vercel.json`.
+
+## Análise de ofertas (desconto conferido e nota)
+
+- `src/lib/price-trust.ts` avalia cada oferta usando apenas fatos reais: histórico de preços (`precoHistorico`), `primeiraVistaEm`, cupom, loja/origem, curtidas e comentários.
+- Veredito do desconto: `conferido` (queda real observada ou preço abaixo do comum em histórico firme), `informado` (loja anuncia desconto, mas ainda sem histórico suficiente), `preco_de_sempre` (preço estável no histórico) ou `sem_desconto`. Nunca inventa desconto.
+- Nota de 0 a 100: Preço (40), Confiança (20), Popularidade (20) e Frescor (15), com detalhamento na página do produto ("Análise do Baratinho").
+- O cache (`nota`, `precoComum`, `descontoStatus`, `descontoPct`) é gravado no sync e no admin, mas a leitura sempre recalcula a partir dos dados (funciona mesmo sem backfill).
+- `primeiraVistaEm` registra quando o produto foi visto pela primeira vez e não é resetado quando o preço cai (ao contrário de `dataCriacao`, usada para o drip/volta ao topo).
+
+## Inspirações open source
+
+- [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`).

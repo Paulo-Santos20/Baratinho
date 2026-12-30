@@ -3,6 +3,7 @@ import { getAdminDb } from './firebase-admin';
 import { normalizeCategory } from './categories';
 import { buildUniqueSlug } from './slug';
 import { sanitizeHtml } from './sanitize';
+import { avaliarTrust, type OfertaTrustInput } from './price-trust';
 
 export type OfferSource = 'lomadee' | 'admitad' | 'awin' | 'mercadolivre' | 'shopee' | 'manual';
 
@@ -20,6 +21,22 @@ export interface SyncOfferInput {
   hot?: boolean;
 }
 
+export interface SyncMudanca {
+  id: string;
+  docId: string;
+  titulo: string;
+  preco: number;
+  precoAnterior: number | null;
+  precoAntigo: number | null;
+  slug: string;
+  categoriaSlug: string;
+  loja: string;
+  imagemUrl: string;
+  origem: OfferSource;
+  novidade: boolean;
+  precoCaiu: boolean;
+}
+
 export interface SyncResult {
   novos: number;
   /** Novas ofertas que ficaram agendadas para publicar depois (drip); o restante de `novos` publica na hora. */
@@ -30,6 +47,21 @@ export interface SyncResult {
   desativados: number;
   preservados: number;
   erros: number;
+  /** Ofertas novas e ofertas com mudança de preço desta execução (para alertas, fila de canais e saúde). */
+  mudancas: SyncMudanca[];
+}
+
+const MAX_MUDANCAS = 500;
+
+/** Campos de cache da análise de confiança/nota gravados no documento da oferta. */
+function camposTrust(oferta: OfertaTrustInput, agora: number) {
+  const trust = avaliarTrust(oferta, agora);
+  return {
+    precoComum: trust.desconto.comum,
+    nota: trust.nota.nota,
+    descontoStatus: trust.desconto.status,
+    descontoPct: trust.desconto.descontoPct,
+  };
 }
 
 const PLACEHOLDER_IMAGE = 'https://placehold.co/800x800?text=Sem+Imagem';
@@ -128,9 +160,14 @@ export async function syncOffers(
     desativados: 0,
     preservados: 0,
     erros: 0,
+    mudancas: [],
   };
   const seenIds = new Set<string>();
   const now = new Date();
+  const nowMs = now.getTime();
+  const registrarMudanca = (mudanca: SyncMudanca) => {
+    if (result.mudancas.length < MAX_MUDANCAS) result.mudancas.push(mudanca);
+  };
 
   interface PreparedItem {
     externalId: string;
@@ -229,21 +266,39 @@ export async function syncOffers(
       if (!snap.exists) {
         const publishDate = publishAt || now;
         const isScheduled = publishDate.getTime() > now.getTime();
+        const slug = buildUniqueSlug(titulo, `${source}-${externalId}`);
+        const precoAntigo = precoAntigoInformado > preco ? precoAntigoInformado : null;
+        const cache = camposTrust(
+          {
+            preco,
+            precoAntigo,
+            cupom,
+            origem: source,
+            hot: hot ?? true,
+            dataCriacao: publishDate,
+            primeiraVistaEm: now,
+            precoHistorico: [{ preco, data: now }],
+            likesCount: 0,
+            comentarios: 0,
+          },
+          nowMs
+        );
         await docRef.set({
           titulo,
           descricao: descricao || '<p>Oferta verificada pela nossa equipe.</p>',
           preco,
-          precoAntigo: precoAntigoInformado > preco ? precoAntigoInformado : null,
+          precoAntigo,
           loja,
           imagemUrl,
           urlAfiliado,
           externalId,
           origem: source,
-          slug: buildUniqueSlug(titulo, `${source}-${externalId}`),
+          slug,
           categoria: categoria.nome,
           categoriaSlug: categoria.slug,
           cupom,
           dataCriacao: publishDate,
+          primeiraVistaEm: now,
           ultimaSincronizacao: now,
           precoHistorico: [{ preco, data: now }],
           hot: hot ?? true,
@@ -251,9 +306,25 @@ export async function syncOffers(
           likes: [],
           likesCount: 0,
           comentarios: 0,
+          ...cache,
         });
         result.novos++;
         if (isScheduled) result.agendadas++;
+        registrarMudanca({
+          id: docId,
+          docId,
+          titulo,
+          preco,
+          precoAnterior: null,
+          precoAntigo,
+          slug,
+          categoriaSlug: categoria.slug,
+          loja,
+          imagemUrl,
+          origem: source,
+          novidade: true,
+          precoCaiu: false,
+        });
         return;
       }
 
@@ -283,6 +354,33 @@ export async function syncOffers(
         historicoAtual.push({ preco, data: now });
       }
 
+      const primeiraVistaEm =
+        toTimestampField(existing.primeiraVistaEm) ||
+        toTimestampField(existing.precoHistorico?.[0]?.data) ||
+        toTimestampField(existing.dataCriacao) ||
+        now;
+      const cupomFinal = cupom ?? existing.cupom ?? null;
+      const dataCriacaoFinal = precoCaiu ? now : toTimestampField(existing.dataCriacao) || now;
+      const cache = camposTrust(
+        {
+          preco,
+          precoAntigo,
+          cupom: cupomFinal,
+          cupomStatus: existing.cupomStatus,
+          cupomValidade: existing.cupomValidade,
+          cupomReportes: existing.cupomReportes,
+          lojaVerificada: Boolean(existing.lojaVerificada),
+          origem: source,
+          hot: existing.hot,
+          dataCriacao: dataCriacaoFinal,
+          primeiraVistaEm,
+          precoHistorico: historicoAtual,
+          likesCount: typeof existing.likesCount === 'number' ? existing.likesCount : Array.isArray(existing.likes) ? existing.likes.length : 0,
+          comentarios: Number(existing.comentarios) || 0,
+        },
+        nowMs
+      );
+
       const updateData: Record<string, any> = {
         titulo,
         descricao: descricao || existing.descricao || '<p>Oferta verificada pela nossa equipe.</p>',
@@ -293,10 +391,12 @@ export async function syncOffers(
         urlAfiliado,
         categoria: categoria.nome,
         categoriaSlug: categoria.slug,
-        cupom: cupom ?? existing.cupom ?? null,
+        cupom: cupomFinal,
         ativa: true,
+        primeiraVistaEm,
         ultimaSincronizacao: now,
         origem: source,
+        ...cache,
       };
 
       if (precoMudou) {
@@ -310,6 +410,24 @@ export async function syncOffers(
       }
 
       await docRef.update(updateData);
+
+      if (precoMudou) {
+        registrarMudanca({
+          id: docId,
+          docId,
+          titulo,
+          preco,
+          precoAnterior: precoAnterior > 0 ? precoAnterior : null,
+          precoAntigo,
+          slug: existing.slug || buildUniqueSlug(titulo, `${source}-${externalId}`),
+          categoriaSlug: categoria.slug,
+          loja,
+          imagemUrl,
+          origem: source,
+          novidade: false,
+          precoCaiu,
+        });
+      }
     } catch (error) {
       console.error(`[sync:${source}] Erro ao processar ${externalId}:`, error);
       result.erros++;

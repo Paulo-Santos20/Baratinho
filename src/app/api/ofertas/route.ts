@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { buildUniqueSlug } from '@/lib/slug';
 import { normalizeCategory } from '@/lib/categories';
 import { sanitizeHtml } from '@/lib/sanitize';
+import { avaliarTrust } from '@/lib/price-trust';
 
 function isValidHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -18,6 +19,20 @@ function isValidHttpUrl(value: unknown): value is string {
 function toNumber(value: unknown): number {
   const n = typeof value === 'number' ? value : parseFloat(String(value ?? '').replace(',', '.'));
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+}
+
+function toDateOrNull(value: any): Date | null {
+  if (!value) return null;
+  if (typeof value?.toDate === 'function') {
+    const d = value.toDate();
+    return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+  }
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  if (typeof value === 'number' || typeof value === 'string') {
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  return null;
 }
 
 function serializeOffer(doc: FirebaseFirestore.QueryDocumentSnapshot | FirebaseFirestore.DocumentSnapshot) {
@@ -77,22 +92,39 @@ export async function POST(request: Request) {
     const slug = buildUniqueSlug(titulo);
     const categoria = normalizeCategory(data.categoria);
     const now = new Date();
+    const precoAntigoFinal = Number.isFinite(precoAntigo) && precoAntigo > preco ? precoAntigo : null;
+    const cupomFinal = data.cupom ? String(data.cupom).trim().slice(0, 60) : null;
+    const trust = avaliarTrust(
+      {
+        preco,
+        precoAntigo: precoAntigoFinal,
+        cupom: cupomFinal,
+        origem: 'manual',
+        dataCriacao: now,
+        primeiraVistaEm: now,
+        precoHistorico: [{ preco, data: now }],
+        likesCount: 0,
+        comentarios: 0,
+      },
+      now.getTime()
+    );
 
     const novaOferta = {
       titulo,
       descricao: sanitizeHtml(data.descricao) || '<p>Oferta adicionada manualmente.</p>',
       preco,
-      precoAntigo: Number.isFinite(precoAntigo) && precoAntigo > preco ? precoAntigo : null,
+      precoAntigo: precoAntigoFinal,
       loja: (data.loja || 'Loja Parceira').toString().trim().slice(0, 80),
       imagemUrl: data.imagemUrl || 'https://placehold.co/800x800?text=Sem+Imagem',
       urlAfiliado: data.urlAfiliado.trim(),
-      cupom: data.cupom ? String(data.cupom).trim().slice(0, 60) : null,
+      cupom: cupomFinal,
       categoria: categoria.nome,
       categoriaSlug: categoria.slug,
       slug,
       externalId: `manual-${Date.now()}`,
       origem: 'manual',
       dataCriacao: now,
+      primeiraVistaEm: now,
       ultimaSincronizacao: now,
       precoHistorico: [{ preco, data: now }],
       hot: data.hot !== false,
@@ -100,6 +132,10 @@ export async function POST(request: Request) {
       likes: [],
       likesCount: 0,
       comentarios: 0,
+      precoComum: trust.desconto.comum,
+      nota: trust.nota.nota,
+      descontoStatus: trust.desconto.status,
+      descontoPct: trust.desconto.descontoPct,
     };
 
     const docRef = await getAdminDb().collection('ofertas').add(novaOferta);
@@ -165,7 +201,68 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Nenhum campo para atualizar.' }, { status: 400 });
     }
 
-    update.dataAtualizacao = new Date();
+    const existing = (snap.data() || {}) as Record<string, any>;
+    const now = new Date();
+    const precoAnterior = Number(existing.preco) || 0;
+    const precoFinal = update.preco !== undefined ? (update.preco as number) : precoAnterior;
+    const precoMudou = update.preco !== undefined && precoFinal !== precoAnterior;
+    const precoAntigoFinal =
+      update.precoAntigo !== undefined
+        ? (update.precoAntigo as number | null)
+        : existing.precoAntigo
+          ? Number(existing.precoAntigo)
+          : null;
+    const cupomFinal = update.cupom !== undefined ? update.cupom : existing.cupom ?? null;
+
+    const historicoAtual: { preco: number; data: Date }[] = Array.isArray(existing.precoHistorico)
+      ? existing.precoHistorico
+          .map((entry: any) => {
+            const dataEntry = toDateOrNull(entry?.data);
+            return dataEntry ? { preco: Number(entry?.preco) || 0, data: dataEntry } : null;
+          })
+          .filter((entry: any): entry is { preco: number; data: Date } => Boolean(entry))
+          .slice(-29)
+      : [];
+
+    if (precoMudou) {
+      historicoAtual.push({ preco: precoFinal, data: now });
+      update.precoHistorico = historicoAtual;
+      update.dataAtualizacaoPreco = now;
+    }
+
+    const primeiraVistaEm =
+      toDateOrNull(existing.primeiraVistaEm) ||
+      toDateOrNull(existing.precoHistorico?.[0]?.data) ||
+      toDateOrNull(existing.dataCriacao) ||
+      now;
+    update.primeiraVistaEm = primeiraVistaEm;
+
+    const trust = avaliarTrust(
+      {
+        preco: precoFinal,
+        precoAntigo: precoAntigoFinal,
+        cupom: cupomFinal,
+        cupomStatus: existing.cupomStatus,
+        cupomValidade: existing.cupomValidade,
+        cupomReportes: existing.cupomReportes,
+        lojaVerificada: Boolean(existing.lojaVerificada),
+        origem: existing.origem || 'manual',
+        hot: update.hot !== undefined ? update.hot : existing.hot,
+        likesCount:
+          typeof existing.likesCount === 'number' ? existing.likesCount : Array.isArray(existing.likes) ? existing.likes.length : 0,
+        comentarios: Number(existing.comentarios) || 0,
+        dataCriacao: toDateOrNull(existing.dataCriacao) || now,
+        primeiraVistaEm,
+        precoHistorico: historicoAtual,
+      },
+      now.getTime()
+    );
+    update.precoComum = trust.desconto.comum;
+    update.nota = trust.nota.nota;
+    update.descontoStatus = trust.desconto.status;
+    update.descontoPct = trust.desconto.descontoPct;
+
+    update.dataAtualizacao = now;
     await ref.update(update);
     return NextResponse.json({ success: true });
   } catch (error) {

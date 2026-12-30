@@ -9,8 +9,10 @@ import CouponCopy from '@/components/CouponCopy';
 import ShareButtons from '@/components/ShareButtons';
 import PriceChartLazy from '@/components/PriceChartLazy';
 import StoreLogo from '@/components/StoreLogo';
+import OfferScore from '@/components/OfferScore';
 import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw } from 'lucide-react';
 import { getOfferBySlug, getRelatedOffers } from '@/lib/offers-server';
+import { avaliarTrust } from '@/lib/price-trust';
 import { sanitizeHtml, stripHtml } from '@/lib/sanitize';
 import { formatBRL, getSiteUrl, SITE_NAME } from '@/lib/site';
 import { normalizeCategory } from '@/lib/categories';
@@ -102,6 +104,12 @@ export default async function ProductPage({ params }: PageProps) {
   const valorEconomia = temDesconto ? precoAntigo - preco : 0;
   const porcentagemDesconto = temDesconto ? Math.round((valorEconomia / precoAntigo) * 100) : 0;
 
+  const trust = avaliarTrust(deal);
+  const desconto = trust.desconto;
+  const pctConferido = Math.round(desconto.descontoPct || 0);
+  const badgeConferido = desconto.status === 'conferido' && pctConferido > 0;
+  const motivoDesconto = desconto.motivos.join(' ');
+
   const precoFormatadoCompleto = formatBRL(preco);
   const tempoAtras = formatRelativeTime(deal.dataCriacao);
   const descricaoSanitizada = sanitizeHtml(deal.descricao || '');
@@ -187,11 +195,28 @@ export default async function ProductPage({ params }: PageProps) {
                     alt={deal.titulo}
                     className="max-h-full object-contain mix-blend-multiply transition-transform duration-500 group-hover:scale-110"
                   />
-                  {temDesconto && (
-                    <div className="absolute top-4 left-4 bg-red-500 text-white font-black px-3 py-1.5 rounded-xl text-xs shadow-md shadow-red-200 flex items-center gap-1">
+                  {badgeConferido ? (
+                    <div
+                      title={motivoDesconto}
+                      className="absolute top-4 left-4 bg-emerald-500 text-white font-black px-3 py-1.5 rounded-xl text-xs shadow-md shadow-emerald-200 flex items-center gap-1"
+                    >
+                      <ShieldCheck size={14} strokeWidth={3} /> -{pctConferido}% conferido
+                    </div>
+                  ) : desconto.status === 'preco_de_sempre' ? (
+                    <div
+                      title={motivoDesconto}
+                      className="absolute top-4 left-4 bg-slate-700/90 text-white font-black px-3 py-1.5 rounded-xl text-xs shadow-md flex items-center gap-1"
+                    >
+                      <Tag size={14} /> Preço de sempre
+                    </div>
+                  ) : temDesconto ? (
+                    <div
+                      title="Desconto informado pela loja — ainda sem histórico suficiente para conferir"
+                      className="absolute top-4 left-4 bg-red-500 text-white font-black px-3 py-1.5 rounded-xl text-xs shadow-md shadow-red-200 flex items-center gap-1"
+                    >
                       <TrendingDown size={14} /> -{porcentagemDesconto}%
                     </div>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="w-full md:w-1/2 flex flex-col justify-center">
@@ -206,11 +231,17 @@ export default async function ProductPage({ params }: PageProps) {
                     <div className="text-5xl md:text-6xl font-black text-red-600 tracking-tighter leading-none">
                       {precoFormatadoCompleto}
                     </div>
-                    {temDesconto && (
+                    {temDesconto && desconto.status === 'preco_de_sempre' ? (
+                      <p className="text-slate-500 text-xs font-bold mt-2">
+                        A loja anuncia {porcentagemDesconto}% OFF, mas pelo nosso histórico esse é o preço de sempre.
+                      </p>
+                    ) : temDesconto ? (
                       <p className="text-emerald-600 text-sm font-bold mt-2">
                         Economize {formatBRL(valorEconomia)} ({porcentagemDesconto}% OFF)
                       </p>
-                    )}
+                    ) : badgeConferido ? (
+                      <p className="text-emerald-600 text-sm font-bold mt-2">{desconto.resumo}</p>
+                    ) : null}
                   </div>
 
                   {deal.cupom && <CouponCopy cupom={deal.cupom} />}
@@ -236,6 +267,8 @@ export default async function ProductPage({ params }: PageProps) {
                 </div>
               </div>
             </div>
+
+            <OfferScore nota={trust.nota.nota} partes={trust.nota.partes} desconto={desconto} />
 
             {descricaoSanitizada && (
               <div className="bg-white rounded-[2.5rem] p-6 md:p-8 border border-slate-100 shadow-sm">
@@ -276,9 +309,19 @@ export default async function ProductPage({ params }: PageProps) {
 
             {historico.length >= 2 ? (
               <>
-                <p className="text-sm text-slate-500 font-medium mb-3">
-                  Menor preço registrado: <strong className="text-slate-800">{formatBRL(precoMinimo)}</strong>
-                </p>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-slate-500 font-medium mb-3">
+                  <span>
+                    Menor preço registrado: <strong className="text-slate-800">{formatBRL(precoMinimo)}</strong>
+                  </span>
+                  {desconto.leituras >= 2 && desconto.comum > 0 && (
+                    <span>
+                      Preço comum (mediana): <strong className="text-slate-800">{formatBRL(desconto.comum)}</strong>
+                    </span>
+                  )}
+                  {desconto.leituras >= 2 && desconto.abaixoDoComumPct > 0 && (
+                    <span className="text-emerald-600 font-bold">{desconto.abaixoDoComumPct}% abaixo do comum</span>
+                  )}
+                </div>
                 <div className="flex-1 min-h-[250px] w-full mt-2">
                   <PriceChartLazy dataGrafico={dataGrafico} />
                 </div>

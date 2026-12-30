@@ -113,9 +113,9 @@ export default async function BuscaPage({
     }
     if (sortBy === 'menor_preco') return a.preco - b.preco;
     if (sortBy === 'destaques') {
-      const scoreA = (a.precoAntigo && a.precoAntigo > a.preco ? (a.precoAntigo - a.preco) / a.precoAntigo : 0) + (a.comentarios || 0);
-      const scoreB = (b.precoAntigo && b.precoAntigo > b.preco ? (b.precoAntigo - b.preco) / b.precoAntigo : 0) + (b.comentarios || 0);
-      return scoreB - scoreA;
+      const notaDiff = (b.nota || 0) - (a.nota || 0);
+      if (notaDiff !== 0) return notaDiff;
+      return b.dataCriacao - a.dataCriacao;
     }
     return b.dataCriacao - a.dataCriacao;
   });

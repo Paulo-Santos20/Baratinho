@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { ShoppingBag, Heart, MessageCircle, X, UserCircle, Clock, Tag, ShieldCheck, TrendingDown } from 'lucide-react';
+import { ShoppingBag, Heart, MessageCircle, X, UserCircle, Clock, Tag, ShieldCheck, TrendingDown, Star } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { authFetch, notifyFavoritesChanged } from '@/lib/api-client';
 import StoreLogo from '@/components/StoreLogo';
+import { avaliarTrust, type DescontoInfo, type NotaOferta } from '@/lib/price-trust';
 
 // ENGRENAGEM DE TEMPO
 const formatTimeAgo = (dateInput: any) => {
@@ -66,10 +67,24 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
 
   const tempoAtras = formatTimeAgo(deal.dataCriacao);
 
+  const trust = useMemo(() => {
+    if (deal?.descontoInfo && typeof deal?.nota === 'number') {
+      return {
+        desconto: deal.descontoInfo as DescontoInfo,
+        nota: { nota: deal.nota as number, partes: (deal.notaPartes || []) as NotaOferta['partes'] },
+      };
+    }
+    return avaliarTrust(deal);
+  }, [deal]);
+  const desconto = trust.desconto;
+
   const temDesconto = (deal.precoAntigo || 0) > deal.preco;
   const porcentagemDesconto = temDesconto
     ? Math.round(((deal.precoAntigo - deal.preco) / deal.precoAntigo) * 100)
     : 0;
+  const pctConferido = Math.round(desconto.descontoPct || 0);
+  const badgeConferido = desconto.status === 'conferido' && pctConferido > 0;
+  const motivoDesconto = desconto.motivos?.join(' ') || '';
 
   const handleFavoriteClick = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -136,11 +151,28 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
               onError={() => setImgError(true)}
               className="max-h-full max-w-full object-contain p-4 mix-blend-multiply transition-transform duration-500 group-hover:scale-105"
             />
-            {temDesconto && (
-              <div className="absolute top-3 left-3 bg-red-500 text-white font-black px-2 py-1 rounded-lg text-[10px] shadow-sm flex items-center gap-1">
+            {badgeConferido ? (
+              <div
+                title={motivoDesconto || 'Desconto conferido pelo histórico de preços do Baratinho'}
+                className="absolute top-3 left-3 bg-emerald-500 text-white font-black px-2 py-1 rounded-lg text-[10px] shadow-sm flex items-center gap-1"
+              >
+                <ShieldCheck size={12} strokeWidth={3} /> -{pctConferido}% conferido
+              </div>
+            ) : desconto.status === 'preco_de_sempre' ? (
+              <div
+                title={motivoDesconto || 'O preço não caiu em relação ao histórico acompanhado'}
+                className="absolute top-3 left-3 bg-slate-700/90 text-white font-black px-2 py-1 rounded-lg text-[10px] shadow-sm flex items-center gap-1"
+              >
+                Preço de sempre
+              </div>
+            ) : temDesconto ? (
+              <div
+                title="Desconto informado pela loja — ainda sem histórico suficiente para conferir"
+                className="absolute top-3 left-3 bg-red-500 text-white font-black px-2 py-1 rounded-lg text-[10px] shadow-sm flex items-center gap-1"
+              >
                 <TrendingDown size={12} /> -{porcentagemDesconto}%
               </div>
-            )}
+            ) : null}
           </Link>
 
           <div className="absolute bottom-3 right-3 flex items-center gap-1">
@@ -228,8 +260,16 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
               <Link href={`${linkDestino}#comentarios`} className="flex items-center gap-1 hover:text-slate-600 transition">
                 <MessageCircle size={12} strokeWidth={2.5} /> {deal.comentarios || 0} opiniões
               </Link>
-              <div className="flex items-center gap-1" title={`${likesCount} pessoas salvaram`}>
-                {likesCount} <Heart size={12} strokeWidth={2.5} />
+              <div className="flex items-center gap-2">
+                <span
+                  className="flex items-center gap-1"
+                  title={`Nota Baratinho: ${trust.nota.nota}/100`}
+                >
+                  <Star size={12} strokeWidth={2.5} className="fill-amber-400 text-amber-400" /> {trust.nota.nota}
+                </span>
+                <div className="flex items-center gap-1" title={`${likesCount} pessoas salvaram`}>
+                  {likesCount} <Heart size={12} strokeWidth={2.5} />
+                </div>
               </div>
             </div>
           </div>

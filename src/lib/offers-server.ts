@@ -2,11 +2,32 @@ import 'server-only';
 import { cache } from 'react';
 import { getAdminDb } from './firebase-admin';
 import type { Oferta } from '@/types/oferta';
+import {
+  avaliarTrust,
+  toMillisSeguro,
+  type DescontoInfo,
+  type NotaParte,
+} from './price-trust';
 
-export type OfertaSerializada = Omit<Oferta, 'dataCriacao' | 'ultimaSincronizacao' | 'precoHistorico'> & {
+export type OfertaSerializada = Omit<
+  Oferta,
+  | 'dataCriacao'
+  | 'ultimaSincronizacao'
+  | 'precoHistorico'
+  | 'primeiraVistaEm'
+  | 'nota'
+  | 'precoComum'
+  | 'descontoStatus'
+  | 'descontoPct'
+> & {
   dataCriacao: number;
+  primeiraVistaEm?: number;
   ultimaSincronizacao?: number;
   precoHistorico: { preco: number; data: number }[];
+  precoComum: number;
+  nota: number;
+  notaPartes: NotaParte[];
+  descontoInfo: DescontoInfo;
 };
 
 export function toMillis(value: any): number {
@@ -28,7 +49,11 @@ export function serializeOffer(id: string, data: Record<string, any>): OfertaSer
         .sort((a: any, b: any) => a.data - b.data)
     : [];
 
-  return {
+  const dataCriacao = toMillis(data.dataCriacao) || Date.now();
+  const primeiraVistaEm =
+    toMillisSeguro(data.primeiraVistaEm) || precoHistorico[0]?.data || dataCriacao;
+
+  const base = {
     id,
     titulo: data.titulo || 'Produto sem título',
     descricao: data.descricao || '',
@@ -45,7 +70,8 @@ export function serializeOffer(id: string, data: Record<string, any>): OfertaSer
     slug: data.slug || undefined,
     externalId: data.externalId || undefined,
     origem: data.origem || undefined,
-    dataCriacao: toMillis(data.dataCriacao) || Date.now(),
+    dataCriacao,
+    primeiraVistaEm,
     ultimaSincronizacao: data.ultimaSincronizacao ? toMillis(data.ultimaSincronizacao) : undefined,
     precoHistorico,
     hot: Boolean(data.hot),
@@ -54,6 +80,30 @@ export function serializeOffer(id: string, data: Record<string, any>): OfertaSer
     likesCount: typeof data.likesCount === 'number' ? data.likesCount : Array.isArray(data.likes) ? data.likes.length : 0,
     comentarios: Number(data.comentarios) || 0,
     usuarioPostadorPhoto: data.usuarioPostadorPhoto || undefined,
+    cupomStatus: data.cupomStatus || undefined,
+    cupomValidade: data.cupomValidade ? toMillis(data.cupomValidade) || undefined : undefined,
+    cupomReportes: data.cupomReportes || undefined,
+  };
+
+  // A análise é sempre recalculada a partir dos fatos (não confia só no cache do Firestore),
+  // então ofertas antigas sem backfill já aparecem classificadas corretamente.
+  const trust = avaliarTrust(
+    {
+      ...base,
+      primeiraVistaEm,
+      cupomStatus: base.cupomStatus,
+      cupomValidade: base.cupomValidade,
+      cupomReportes: base.cupomReportes,
+    },
+    Date.now()
+  );
+
+  return {
+    ...base,
+    precoComum: trust.desconto.comum,
+    nota: trust.nota.nota,
+    notaPartes: trust.nota.partes,
+    descontoInfo: trust.desconto,
   };
 }
 
