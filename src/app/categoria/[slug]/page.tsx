@@ -1,8 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { getAdminDb } from '@/lib/firebase-admin';
-import { serializeOffer, getRecentOffers, type OfertaSerializada } from '@/lib/offers-server';
+import { getRecentOffers, type OfertaSerializada } from '@/lib/offers-server';
 import { normalizeCategory, categoryNameFromSlug } from '@/lib/categories';
 import { estaExpirada } from '@/lib/offer-validity';
 import { slugify } from '@/lib/slug';
@@ -27,31 +26,21 @@ async function getDealsByCategory(slug: string): Promise<OfertaSerializada[]> {
   const normalizedSlug = slugify(slug);
   if (!normalizedSlug) return [];
 
-  let deals: OfertaSerializada[] = [];
-  try {
-    const snapshot = await getAdminDb()
-      .collection('ofertas')
-      .where('categoriaSlug', '==', normalizedSlug)
-      .limit(500)
-      .get();
-    deals = snapshot.docs.map((doc) => serializeOffer(doc.id, doc.data()));
-  } catch (error) {
-    console.error('Erro ao buscar ofertas por categoriaSlug:', error);
-  }
-
-  // Fallback para ofertas antigas que ainda não têm o campo categoriaSlug
-  if (deals.length === 0) {
-    const recent = await getRecentOffers(500).catch(() => []);
-    deals = recent.filter((deal) => normalizeCategory(deal.categoria).slug === normalizedSlug);
-  }
-
+  // Usa a mesma lista pública em cache (evita uma consulta pesada por categoria).
+  const recent = await getRecentOffers(500).catch(() => []);
   const nowMs = Date.now();
-  return deals
-    .filter((deal) => deal.ativa !== false && deal.dataCriacao <= nowMs && !estaExpirada(deal, nowMs))
+  return recent
+    .filter(
+      (deal) =>
+        deal.ativa !== false &&
+        deal.dataCriacao <= nowMs &&
+        !estaExpirada(deal, nowMs) &&
+        normalizeCategory(deal.categoria).slug === normalizedSlug
+    )
     .sort((a, b) => b.dataCriacao - a.dataCriacao);
 }
 
-export const revalidate = 120;
+export const revalidate = 1800;
 
 export default async function CategoryPage({ params }: PageProps) {
   const { slug } = await params;

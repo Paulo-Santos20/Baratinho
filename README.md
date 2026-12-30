@@ -182,6 +182,13 @@ O canal Telegram envia ofertas publicadas para um canal usando a Bot API oficial
 - No admin (`/admin/gerenciar`), a lista mostra `Original`/`IA` (somente leitura) e tem o botão "Regenerar título com IA" (`PATCH /api/ofertas?acao=gerarTitulo`), que também respeita a cota diária.
 - Custo: só há chamadas externas quando `AI_TITLES_ENABLED=true` e o provedor está configurado; os limites por execução/dia são o teto de gasto.
 
+## Cota do Firestore e cache público
+
+- As listas públicas (home, busca, cupons, categorias e relacionados) compartilham uma única consulta em cache de 30 minutos (`unstable_cache` em `src/lib/offers-server.ts`): no máximo 500 ofertas publicadas e não expiradas, sem descrição/histórico para manter o cache leve.
+- O feed da home **não** abre mais `onSnapshot` no Firestore pelo cliente (isso custava até 600 leituras por visitante). O HTML inicial vem do SSR/cache; ofertas agendadas entram quando o cache é renovado.
+- Categorias e páginas de produto usam ISR de 30 minutos; `/api/health` tem cache de 5 minutos; o sitemap usa o mesmo cache público.
+- `firestore.rules` bloqueia leitura direta de `ofertas` pelo cliente (mantém apenas comentários), evitando consumo acidental da cota gratuita. Ao alterar as regras, publique com `firebase deploy --only firestore:rules`.
+
 ## Inspirações open source
 
 - [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`) e para a limpeza/geração de títulos (adaptada conceitualmente em `src/lib/title-clean.ts` e `src/lib/ai.ts`).

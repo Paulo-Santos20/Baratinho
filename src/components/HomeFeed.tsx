@@ -2,8 +2,6 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { getFirebaseDb } from '@/lib/firebase';
-import { collection, query, orderBy, onSnapshot, limit } from 'firebase/firestore';
 import { Flame, Clock, TrendingDown, Heart, Grid, User, Ticket, Star, HeartCrack, ChevronLeft, ChevronRight } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import DealCard from '@/components/DealCard';
@@ -11,15 +9,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { authFetch, FAVORITES_CHANGED_EVENT } from '@/lib/api-client';
 import { getWhatsappUrl } from '@/lib/site';
 import { COMMON_CATEGORIES, normalizeCategory } from '@/lib/categories';
-import { avaliarTrust } from '@/lib/price-trust';
 import { estaExpirada } from '@/lib/offer-validity';
 import type { OfertaSerializada } from '@/lib/offers-server';
 
 const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
 const FEED_LIMIT = 240;
-// Escuta um pouco além do limite exibido para incluir ofertas agendadas (drip) que
-// ainda serão publicadas nas próximas horas; o filtro por data é feito no cliente.
-const CLIENT_FEED_LIMIT = 600;
 const PAGE_SIZE = 20;
 const PUBLISH_TICK_MS = 30_000;
 
@@ -46,13 +40,11 @@ const STORIES = [
 export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSerializada[] }) {
   const { user, signInWithGoogle } = useAuth();
 
-  const [allDeals, setAllDeals] = useState<any[]>(initialDeals);
+  const [allDeals] = useState<any[]>(initialDeals);
   const [displayDeals, setDisplayDeals] = useState<any[]>([]);
   const [savedDeals, setSavedDeals] = useState<any[]>([]);
-  const [loading, setLoading] = useState(initialDeals.length === 0);
   const [loadingSaved, setLoadingSaved] = useState(false);
   const [activeFilter, setActiveFilter] = useState('recentes');
-  const [feedError, setFeedError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   // Relógio para liberar ofertas agendadas assim que a data de publicação chega.
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -68,83 +60,8 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
     setCurrentPage(1);
   };
 
-  // Atualiza em tempo real quando o banco muda (usa os dados do SSR como base)
-  useEffect(() => {
-    let unsubscribe = () => {};
-    try {
-      const q = query(
-        collection(getFirebaseDb(), 'ofertas'),
-        orderBy('dataCriacao', 'desc'),
-        limit(CLIENT_FEED_LIMIT)
-      );
-
-      unsubscribe = onSnapshot(
-        q,
-        (snapshot) => {
-        const dealsArray = snapshot.docs.map((doc) => {
-          const data = doc.data();
-          let dataCriacaoFormatada = Date.now();
-          if (data.dataCriacao) {
-            if (typeof data.dataCriacao.toMillis === 'function') {
-              dataCriacaoFormatada = data.dataCriacao.toMillis();
-            } else if (data.dataCriacao._seconds) {
-              dataCriacaoFormatada = data.dataCriacao._seconds * 1000;
-            } else {
-              dataCriacaoFormatada = new Date(data.dataCriacao).getTime();
-            }
-          }
-          const expiraEm = data.expiraEm
-            ? typeof data.expiraEm.toMillis === 'function'
-              ? data.expiraEm.toMillis()
-              : data.expiraEm._seconds
-                ? data.expiraEm._seconds * 1000
-                : Number(new Date(data.expiraEm).getTime()) || 0
-            : 0;
-          const mapped = {
-            id: doc.id,
-            ...data,
-            dataCriacao: dataCriacaoFormatada,
-            expiraEm,
-            likesCount: typeof data.likesCount === 'number' ? data.likesCount : data.likes?.length || 0,
-            precoHistorico: Array.isArray(data.precoHistorico)
-              ? data.precoHistorico.map((h: any) => ({
-                  preco: h.preco,
-                  data: h.data?.toMillis ? h.data.toMillis() : new Date(h.data).getTime(),
-                }))
-              : [],
-          };
-          // Recalcula nota e veredito a partir dos fatos, sem depender do cache do Firestore.
-          const trust = avaliarTrust(mapped as any, Date.now());
-          return {
-            ...mapped,
-            nota: trust.nota.nota,
-            notaPartes: trust.nota.partes,
-            descontoInfo: trust.desconto,
-            precoComum: trust.desconto.comum,
-          };
-        });
-        setAllDeals(dealsArray);
-        setLoading(false);
-        setFeedError('');
-      },
-        (error) => {
-          console.error('Erro no feed em tempo real:', error);
-          setLoading(false);
-          if (initialDeals.length === 0) {
-            setFeedError('Não foi possível carregar as ofertas agora. Tente recarregar a página.');
-          }
-        }
-      );
-    } catch (error) {
-      console.error('Feed em tempo real indisponível:', error);
-      setLoading(false);
-      if (initialDeals.length === 0) {
-        setFeedError('Não foi possível carregar as ofertas agora. Tente recarregar a página.');
-      }
-    }
-
-    return () => unsubscribe();
-  }, [initialDeals.length]);
+  // O feed inicial vem do SSR/cache do servidor. Não abrimos listener do Firestore no
+  // cliente para não consumir centenas de leituras por visitante (cota gratuita).
 
   // Busca os salvos completos do usuário via API (não se limita aos 60 últimos)
   const loadSavedDeals = useCallback(async () => {
@@ -308,17 +225,11 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
 
         <div className="flex flex-col lg:flex-row gap-8">
           <div className="flex-grow" ref={feedTopRef}>
-            {loading || (activeFilter === 'salvos' && loadingSaved) ? (
+            {activeFilter === 'salvos' && loadingSaved ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                   <div key={n} className="h-96 bg-slate-200/60 animate-pulse rounded-[2rem]" />
                 ))}
-              </div>
-            ) : feedError && activeFilter !== 'salvos' ? (
-              <div className="bg-white rounded-[2.5rem] p-12 text-center flex flex-col items-center justify-center border border-slate-100 shadow-sm min-h-[400px]">
-                <HeartCrack size={64} className="text-slate-200 mb-6" strokeWidth={1.5} />
-                <h2 className="text-2xl font-black text-slate-800 mb-3">Ops, algo deu errado</h2>
-                <p className="text-slate-500 font-medium max-w-sm">{feedError}</p>
               </div>
             ) : displayDeals.length === 0 ? (
               <div className="bg-white rounded-[2.5rem] p-12 text-center flex flex-col items-center justify-center border border-slate-100 shadow-sm min-h-[400px]">

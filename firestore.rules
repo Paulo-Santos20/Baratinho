@@ -7,7 +7,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /ofertas/{ofertaId} {
-      allow read: if true;
+      // Ofertas são lidas apenas pelas páginas/rotas do servidor (com cache),
+      // para preservar a cota gratuita do Firestore. O cliente lê só os comentários.
+      allow read: if false;
       allow write: if false;
 
       match /comentarios/{comentarioId} {

@@ -84,7 +84,7 @@ function formatRelativeTime(timestamp: number): string {
   return `Há ${diffInDays} dias`;
 }
 
-export const revalidate = 120;
+export const revalidate = 1800;
 
 export default async function ProductPage({ params }: PageProps) {
   const { slug } = await params;

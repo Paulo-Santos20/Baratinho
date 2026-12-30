@@ -1,5 +1,6 @@
 import 'server-only';
 import { cache } from 'react';
+import { unstable_cache } from 'next/cache';
 import { getAdminDb } from './firebase-admin';
 import type { Oferta } from '@/types/oferta';
 import {
@@ -178,21 +179,42 @@ export const getOfferById = cache(async (id: string): Promise<OfertaSerializada 
   return offer;
 });
 
-/** Ofertas já publicadas (dataCriacao <= agora) e não expiradas, mais recentes primeiro. */
-export async function getRecentOffers(limit = 60): Promise<OfertaSerializada[]> {
+// Cota gratuita do Firestore: listas públicas ficam em um único cache de 30 min.
+// Home, busca, cupons, categorias, relacionados e sitemap compartilham essa consulta.
+const PUBLIC_FEED_LIMIT = 500;
+const PUBLIC_FEED_REVALIDATE_SECONDS = 1800;
+
+async function carregarOfertasPublicas(): Promise<OfertaSerializada[]> {
   const now = new Date();
   // Busca algumas a mais para compensar ofertas expiradas que ainda não foram desativadas pelo sync.
   const snapshot = await getAdminDb()
     .collection('ofertas')
     .where('dataCriacao', '<=', now)
     .orderBy('dataCriacao', 'desc')
-    .limit(limit + 20)
+    .limit(PUBLIC_FEED_LIMIT + 20)
     .get();
-  const agora = Date.now();
-  return snapshot.docs
-    .map((doc) => serializeOffer(doc.id, doc.data()))
-    .filter((offer) => !offer.expirada)
-    .slice(0, limit);
+  return (
+    snapshot.docs
+      .map((doc) => serializeOffer(doc.id, doc.data()))
+      .filter((offer) => !offer.expirada)
+      .slice(0, PUBLIC_FEED_LIMIT)
+      // Cards públicos não usam descrição nem histórico; isso também mantém o cache leve.
+      .map((offer) => ({ ...offer, descricao: '', precoHistorico: [] }))
+  );
+}
+
+const getOfertasPublicasCache = unstable_cache(
+  carregarOfertasPublicas,
+  ['ofertas-publicas-v1'],
+  { revalidate: PUBLIC_FEED_REVALIDATE_SECONDS, tags: ['ofertas-publicas'] }
+);
+
+/** Ofertas já publicadas (dataCriacao <= agora) e não expiradas, mais recentes primeiro. */
+export async function getRecentOffers(limit = 60): Promise<OfertaSerializada[]> {
+  const teto = Math.max(0, Math.min(Math.floor(limit) || 0, PUBLIC_FEED_LIMIT));
+  if (teto === 0) return [];
+  const ofertas = await getOfertasPublicasCache();
+  return ofertas.slice(0, teto);
 }
 
 /** Ofertas agendadas para publicar no futuro (drip), em ordem de publicação. */
@@ -266,22 +288,19 @@ export async function getOfertasMesmoProduto(
 }
 
 export async function getRelatedOffers(categoria: string, excludeId: string, limit = 4): Promise<OfertaSerializada[]> {
-  const now = new Date();
-  const snapshot = await getAdminDb()
-    .collection('ofertas')
-    .where('categoria', '==', categoria)
-    .where('dataCriacao', '<=', now)
-    .orderBy('dataCriacao', 'desc')
-    .limit(limit + 40)
-    .get()
-    .catch(async () => {
-      // Fallback caso o índice composto ainda não exista no Firestore
-      return getAdminDb().collection('ofertas').where('categoria', '==', categoria).limit(60).get();
-    });
+  if (limit <= 0) return [];
+  const categoriaAlvo = normalizeCategory(categoria || 'Ofertas').slug;
   const nowMs = Date.now();
-  return snapshot.docs
-    .map((doc) => serializeOffer(doc.id, doc.data()))
-    .filter((offer) => offer.id !== excludeId && offer.ativa !== false && !offer.expirada && offer.dataCriacao <= nowMs)
+  const ofertas = await getRecentOffers(PUBLIC_FEED_LIMIT);
+  return ofertas
+    .filter(
+      (offer) =>
+        offer.id !== excludeId &&
+        offer.ativa !== false &&
+        !offer.expirada &&
+        offer.dataCriacao <= nowMs &&
+        normalizeCategory(offer.categoria).slug === categoriaAlvo
+    )
     .sort((a, b) => b.dataCriacao - a.dataCriacao)
     .slice(0, limit);
 }

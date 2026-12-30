@@ -1,9 +1,8 @@
 import type { MetadataRoute } from 'next';
 import { getSiteUrl } from '@/lib/site';
-import { isFirebaseAdminConfigured, getAdminDb } from '@/lib/firebase-admin';
+import { getRecentOffers } from '@/lib/offers-server';
 import { normalizeCategory } from '@/lib/categories';
 import { cupomEstaValido, slugLoja } from '@/lib/coupons';
-import { estaExpirada } from '@/lib/offer-validity';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 3600;
@@ -19,33 +18,26 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/privacidade`, changeFrequency: 'yearly', priority: 0.2 },
   ];
 
-  if (!isFirebaseAdminConfigured()) return staticRoutes;
-
   try {
-    const snapshot = await getAdminDb()
-      .collection('ofertas')
-      .where('dataCriacao', '<=', new Date())
-      .orderBy('dataCriacao', 'desc')
-      .limit(1000)
-      .get();
+    // Compartilha o cache público de ofertas (sem leitura extra no Firestore).
+    const ofertas = await getRecentOffers(500);
     const categories = new Set<string>();
     const storeSlugs = new Set<string>();
     const offers: MetadataRoute.Sitemap = [];
     const agora = Date.now();
 
-    snapshot.docs.forEach((doc) => {
-      const data = doc.data();
+    ofertas.forEach((data) => {
       if (data.ativa === false) return;
-      if (estaExpirada(data as any, agora)) return;
+      if (data.expirada) return;
       if (data.slug) {
         offers.push({
           url: `${base}/p/${data.slug}`,
-          lastModified: data.dataCriacao?.toDate ? data.dataCriacao.toDate() : undefined,
+          lastModified: data.dataCriacao ? new Date(data.dataCriacao) : undefined,
           changeFrequency: 'daily',
           priority: 0.7,
         });
       }
-      if (cupomEstaValido(data as any, agora)) {
+      if (cupomEstaValido(data, agora)) {
         const lojaSlug = slugLoja(data.loja);
         if (lojaSlug) storeSlugs.add(lojaSlug);
       }
