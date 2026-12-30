@@ -1,4 +1,5 @@
 import type { DescontoStatus } from '@/lib/price-trust';
+import type { PrecoUnidade } from '@/lib/product-match';
 
 export interface PrecoHistoricoEntry {
   preco: number;
@@ -48,4 +49,10 @@ export interface Oferta {
   expiraEm?: unknown;
   /** Calculado na serialização: já passou de expiraEm. */
   expirada?: boolean;
+  /** GTIN/EAN do produto (8, 12, 13 ou 14 dígitos), quando a fonte informar. */
+  gtin?: string | null;
+  /** Chave de agrupamento entre lojas: `gtin:...` ou `titulo:<hash>`. */
+  chaveProduto?: string | null;
+  /** Preço unitário calculado a partir do título (R$/kg, R$/L ou R$/un). */
+  precoUnidade?: PrecoUnidade | null;
 }

@@ -10,6 +10,14 @@ import {
 } from './price-trust';
 import { cupomEstaValido } from './coupons';
 import { estaExpirada, expiraEmMs } from './offer-validity';
+import { normalizeCategory } from './categories';
+import {
+  calcularPrecoUnidade,
+  extrairGtin,
+  gerarChaveProduto,
+  precoDentroDaFaixa,
+  type PrecoUnidade,
+} from './product-match';
 
 export type OfertaSerializada = Omit<
   Oferta,
@@ -46,6 +54,15 @@ export function toMillis(value: any): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function normalizarPrecoUnidadeSalvo(valor: unknown): PrecoUnidade | null {
+  if (!valor || typeof valor !== 'object') return null;
+  const v = valor as any;
+  if (typeof v.valor !== 'number' || !Number.isFinite(v.valor) || v.valor <= 0) return null;
+  if (v.unidade !== 'kg' && v.unidade !== 'L' && v.unidade !== 'un') return null;
+  if (typeof v.rotulo !== 'string' || !v.rotulo) return null;
+  return { valor: v.valor, unidade: v.unidade, rotulo: v.rotulo };
+}
+
 export function serializeOffer(id: string, data: Record<string, any>): OfertaSerializada {
   const precoHistorico = Array.isArray(data.precoHistorico)
     ? data.precoHistorico
@@ -58,13 +75,23 @@ export function serializeOffer(id: string, data: Record<string, any>): OfertaSer
   const primeiraVistaEm =
     toMillisSeguro(data.primeiraVistaEm) || precoHistorico[0]?.data || dataCriacao;
 
+  const titulo = data.titulo || 'Produto sem título';
+  const loja = data.loja || 'Loja Parceira';
+  const preco = Number(data.preco) || 0;
+  const gtin = extrairGtin(data.gtin) || extrairGtin(titulo) || null;
+  const chaveProduto =
+    (typeof data.chaveProduto === 'string' && data.chaveProduto.trim()) ||
+    gerarChaveProduto(titulo, { gtin, loja }) ||
+    null;
+  const precoUnidade = normalizarPrecoUnidadeSalvo(data.precoUnidade) || calcularPrecoUnidade(titulo, preco);
+
   const base = {
     id,
-    titulo: data.titulo || 'Produto sem título',
+    titulo,
     descricao: data.descricao || '',
-    preco: Number(data.preco) || 0,
+    preco,
     precoAntigo: data.precoAntigo ? Number(data.precoAntigo) : null,
-    loja: data.loja || 'Loja Parceira',
+    loja,
     lojaLogoUrl: data.lojaLogoUrl || undefined,
     lojaVerificada: Boolean(data.lojaVerificada),
     imagemUrl: data.imagemUrl || '',
@@ -89,6 +116,9 @@ export function serializeOffer(id: string, data: Record<string, any>): OfertaSer
     cupomValidade: data.cupomValidade ? toMillis(data.cupomValidade) || undefined : undefined,
     cupomReportes: data.cupomReportes || undefined,
     expiraEm: expiraEmMs(data) || undefined,
+    gtin,
+    chaveProduto,
+    precoUnidade,
   };
 
   const agora = Date.now();
@@ -177,6 +207,51 @@ export async function getActiveCoupons(limit = 1000): Promise<OfertaSerializada[
   const offers = await getRecentOffers(limit);
   const agora = Date.now();
   return offers.filter((offer) => offer.ativa !== false && cupomEstaValido(offer, agora));
+}
+
+/**
+ * Outras ofertas do mesmo produto (mesma chaveProduto, mesma categoria e preço
+ * dentro de ±35% do preço atual), publicadas, ativas e não expiradas, ordenadas
+ * do menor para o maior preço. Falhas de índice/consulta retornam lista vazia.
+ */
+export async function getOfertasMesmoProduto(
+  chaveProduto: string | null | undefined,
+  ofertaAtual: { id: string; preco: number; categoriaSlug?: string | null; categoria?: string | null },
+  limit = 6
+): Promise<OfertaSerializada[]> {
+  const chave = typeof chaveProduto === 'string' ? chaveProduto.trim() : '';
+  if (!chave || limit <= 0) return [];
+
+  let snapshot: FirebaseFirestore.QuerySnapshot;
+  try {
+    snapshot = await getAdminDb().collection('ofertas').where('chaveProduto', '==', chave).limit(80).get();
+  } catch (error) {
+    console.error('Erro ao buscar ofertas do mesmo produto:', error);
+    return [];
+  }
+
+  const nowMs = Date.now();
+  const categoriaAtual =
+    ofertaAtual.categoriaSlug ||
+    (ofertaAtual.categoria ? normalizeCategory(ofertaAtual.categoria).slug : '');
+  const resultados: OfertaSerializada[] = [];
+
+  for (const doc of snapshot.docs) {
+    if (doc.id === ofertaAtual.id) continue;
+    const offer = serializeOffer(doc.id, doc.data());
+    if (offer.ativa === false || offer.expirada || offer.dataCriacao > nowMs) continue;
+    if (offer.preco <= 0) continue;
+    if (!precoDentroDaFaixa(offer.preco, ofertaAtual.preco)) continue;
+    if (categoriaAtual) {
+      const categoriaOferta = offer.categoriaSlug || normalizeCategory(offer.categoria).slug;
+      if (categoriaOferta !== categoriaAtual) continue;
+    }
+    resultados.push(offer);
+  }
+
+  return resultados
+    .sort((a, b) => a.preco - b.preco || b.dataCriacao - a.dataCriacao)
+    .slice(0, limit);
 }
 
 export async function getRelatedOffers(categoria: string, excludeId: string, limit = 4): Promise<OfertaSerializada[]> {

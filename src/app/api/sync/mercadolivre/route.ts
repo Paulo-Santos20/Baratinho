@@ -7,6 +7,18 @@ import { ehStatusBloqueio, registrarExecucao, verificarGate } from '@/lib/sync-s
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+function extrairGtinMercadoLivre(item: any): string | null {
+  const attributes = Array.isArray(item?.attributes) ? item.attributes : [];
+  for (const attr of attributes) {
+    const id = String(attr?.id || attr?.name || '').toLowerCase();
+    if (id === 'gtin' || id === 'ean' || id === 'gtin13' || id === 'gtin14' || id === 'gtin12') {
+      const valor = String(attr?.value_name || attr?.value || '').trim();
+      if (valor) return valor;
+    }
+  }
+  return item?.gtin ? String(item.gtin) : null;
+}
+
 export async function GET(request: Request) {
   if (!(await isAuthorizedSyncRequest(request))) return unauthorizedCronResponse();
 
@@ -81,6 +93,7 @@ export async function GET(request: Request) {
         loja: 'Mercado Livre',
         imagemUrl: highResImage,
         urlAfiliado,
+        gtin: extrairGtinMercadoLivre(item),
         categoria: categoryTerm === 'Smartphone' ? 'Smartphones' : categoryTerm,
         hot: true,
       };

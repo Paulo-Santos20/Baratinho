@@ -11,8 +11,9 @@ import PriceChartLazy from '@/components/PriceChartLazy';
 import StoreLogo from '@/components/StoreLogo';
 import OfferScore from '@/components/OfferScore';
 import PriceAlertButton from '@/components/PriceAlertButton';
-import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw, Timer } from 'lucide-react';
-import { getOfferBySlug, getRelatedOffers } from '@/lib/offers-server';
+import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw, Timer, ArrowLeftRight } from 'lucide-react';
+import { getOfferBySlug, getOfertasMesmoProduto, getRelatedOffers } from '@/lib/offers-server';
+import { normalizarTexto, type PrecoUnidade } from '@/lib/product-match';
 import { avaliarTrust } from '@/lib/price-trust';
 import { cupomEstaValido, cupomValidadeMs, statusCupom } from '@/lib/coupons';
 import { badgeExpiracao, expiraEmBreve, formatarExpiracao } from '@/lib/offer-validity';
@@ -100,6 +101,54 @@ export default async function ProductPage({ params }: PageProps) {
   }
 
   const produtosRelacionados = await getRelatedOffers(deal.categoria || 'Ofertas', deal.id, 4).catch(() => []);
+  const ofertasMesmoProduto = deal.chaveProduto
+    ? await getOfertasMesmoProduto(deal.chaveProduto, deal, 12).catch(() => [])
+    : [];
+
+  type ItemComparacao = {
+    id: string;
+    loja: string;
+    lojaLogoUrl?: string;
+    lojaVerificada?: boolean;
+    preco: number;
+    urlAfiliado?: string;
+    atual: boolean;
+    precoUnidade?: PrecoUnidade | null;
+  };
+  const lojaAtual = normalizarTexto(deal.loja || '');
+  const lojasVistas = new Set<string>();
+  const alternativas: ItemComparacao[] = [];
+  for (const oferta of ofertasMesmoProduto) {
+    const loja = normalizarTexto(oferta.loja || '');
+    if (!loja || loja === lojaAtual || lojasVistas.has(loja)) continue;
+    lojasVistas.add(loja);
+    alternativas.push({
+      id: oferta.id,
+      loja: oferta.loja || 'Loja Parceira',
+      lojaLogoUrl: oferta.lojaLogoUrl,
+      lojaVerificada: oferta.lojaVerificada,
+      preco: oferta.preco,
+      urlAfiliado: oferta.urlAfiliado,
+      atual: false,
+      precoUnidade: oferta.precoUnidade || null,
+    });
+    if (alternativas.length >= 6) break;
+  }
+  const comparacao: ItemComparacao[] = [
+    {
+      id: deal.id,
+      loja: deal.loja || 'Loja Parceira',
+      lojaLogoUrl: deal.lojaLogoUrl,
+      lojaVerificada: deal.lojaVerificada,
+      preco: deal.preco,
+      urlAfiliado: deal.urlAfiliado,
+      atual: true,
+      precoUnidade: deal.precoUnidade || null,
+    },
+    ...alternativas,
+  ].sort((a, b) => a.preco - b.preco);
+  const menorPreco = comparacao[0];
+  const maisBarata = alternativas.length > 0 && menorPreco && menorPreco.preco < deal.preco ? menorPreco : null;
 
   const preco = deal.preco || 0;
   const precoAntigo = deal.precoAntigo || 0;
@@ -242,6 +291,9 @@ export default async function ProductPage({ params }: PageProps) {
                     <div className="text-5xl md:text-6xl font-black text-red-600 tracking-tighter leading-none">
                       {precoFormatadoCompleto}
                     </div>
+                    {deal.precoUnidade?.rotulo && (
+                      <p className="text-xs font-bold text-slate-500 mt-1.5">{deal.precoUnidade.rotulo}</p>
+                    )}
                     {temDesconto && desconto.status === 'preco_de_sempre' ? (
                       <p className="text-slate-500 text-xs font-bold mt-2">
                         A loja anuncia {porcentagemDesconto}% OFF, mas pelo nosso histórico esse é o preço de sempre.
@@ -280,6 +332,15 @@ export default async function ProductPage({ params }: PageProps) {
                   )}
 
                   <div className="space-y-3 mt-auto">
+                    {maisBarata && (
+                      <a
+                        href="#comparar-precos"
+                        className="flex items-center justify-center gap-2 w-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-black text-sm py-3 px-4 rounded-2xl hover:bg-emerald-100 transition-colors"
+                      >
+                        <TrendingDown size={18} strokeWidth={2.5} />
+                        Encontramos mais barato em {maisBarata.loja} ({formatBRL(maisBarata.preco)})
+                      </a>
+                    )}
                     <a
                       href={deal.urlAfiliado || '#'}
                       target="_blank"
@@ -304,6 +365,71 @@ export default async function ProductPage({ params }: PageProps) {
             </div>
 
             <OfferScore nota={trust.nota.nota} partes={trust.nota.partes} desconto={desconto} />
+
+            {alternativas.length > 0 && menorPreco && (
+              <div
+                id="comparar-precos"
+                className="bg-white rounded-[2.5rem] p-6 md:p-8 border border-slate-100 shadow-sm scroll-mt-28"
+              >
+                <div className="flex items-center gap-3 mb-4 border-b border-slate-100 pb-4">
+                  <ArrowLeftRight size={22} className="text-orange-500" strokeWidth={2.5} />
+                  <h2 className="text-lg font-black text-slate-800">Comparar preços</h2>
+                </div>
+                <p className="text-sm text-slate-600 mb-4">
+                  Menor preço: <strong className="text-slate-900">{menorPreco.loja}</strong> ({formatBRL(menorPreco.preco)})
+                </p>
+                <ul className="space-y-2">
+                  {comparacao.map((item, index) => {
+                    const ehMenor = index === 0;
+                    return (
+                      <li
+                        key={item.id}
+                        className={`flex items-center gap-3 rounded-2xl border px-3 py-2.5 ${
+                          ehMenor ? 'border-emerald-200 bg-emerald-50/60' : 'border-slate-100 bg-white'
+                        }`}
+                      >
+                        <StoreLogo deal={item} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-slate-800 truncate">{item.loja}</span>
+                            {item.atual && (
+                              <span className="text-[10px] font-black uppercase tracking-wide bg-orange-100 text-orange-600 px-1.5 py-0.5 rounded">
+                                Você está vendo
+                              </span>
+                            )}
+                            {ehMenor && (
+                              <span className="text-[10px] font-black uppercase tracking-wide bg-emerald-500 text-white px-1.5 py-0.5 rounded">
+                                Menor preço
+                              </span>
+                            )}
+                          </div>
+                          {item.precoUnidade?.rotulo && (
+                            <span className="text-[11px] font-semibold text-slate-400">{item.precoUnidade.rotulo}</span>
+                          )}
+                        </div>
+                        <div className="text-right flex-shrink-0">
+                          <div className={`text-sm font-black ${ehMenor ? 'text-emerald-600' : 'text-slate-800'}`}>
+                            {formatBRL(item.preco)}
+                          </div>
+                          {item.atual ? (
+                            <span className="text-[10px] font-bold text-slate-400">Oferta atual</span>
+                          ) : (
+                            <a
+                              href={item.urlAfiliado || '#'}
+                              target="_blank"
+                              rel="noopener noreferrer nofollow sponsored"
+                              className="text-[11px] font-black text-orange-600 hover:text-orange-700"
+                            >
+                              Ver na loja
+                            </a>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
             {descricaoSanitizada && (
               <div className="bg-white rounded-[2.5rem] p-6 md:p-8 border border-slate-100 shadow-sm">

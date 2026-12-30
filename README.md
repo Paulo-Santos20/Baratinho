@@ -5,7 +5,7 @@ Agregador de ofertas e cupons construído com Next.js 16 (App Router), Firebase 
 ## Funcionalidades
 
 - Home com ofertas em tempo real, filtros (Destaques, Recentes, Menor Preço, Salvos)
-- Página de produto com histórico real de preços, cupom, comentários e produtos relacionados
+- Página de produto com histórico real de preços, cupom, comparação entre lojas, preço unitário, comentários e produtos relacionados
 - Busca com relevância, filtros, ordenação, visualização em grade/lista e paginação
 - Páginas de categoria, cupons e institucionais (FAQ, Termos, Privacidade)
 - Login com Google, favoritos e comentários (via API Routes autenticadas)
@@ -164,6 +164,17 @@ O canal Telegram envia ofertas publicadas para um canal usando a Bot API oficial
 - APIs: `/api/alertas` (`GET`, `POST`, `PATCH`, `DELETE ?id=`) e `/api/notificacoes` (`GET`, `GET ?unread=1`, `POST { id }` ou `{ todas: true }`).
 - Ofertas expiradas, agendadas (drip) ou inativas nunca geram notificação; pausar/remover um alerta para de notificar.
 
+## Comparação entre lojas e preço unitário
+
+- `src/lib/product-match.ts` (puro): `extrairGtin`, `normalizarTitulo`, `gerarChaveProduto` (`gtin:<digitos>` ou `titulo:<hash>` com no mínimo 3 tokens significativos), `extrairUnidade` e `calcularPrecoUnidade`.
+- A chave do produto usa GTIN (8, 12, 13 ou 14 dígitos, de campo dedicado ou "EAN"/"GTIN" no título) quando disponível; senão, os tokens do título sem acentos/pontuação, stopwords de marketing, marketplaces conhecidos e variações de cor/tamanho. O sync e o admin gravam `gtin`, `chaveProduto` e `precoUnidade` em cada oferta; a serialização recalcula na hora se estiver ausente.
+- A página do produto busca outras ofertas com a mesma `chaveProduto`, mesma categoria e preço dentro de ±35% (`getOfertasMesmoProduto`), remove duplicatas da mesma loja e exibe o card **"Comparar preços"** com link afiliado direto (`rel="sponsored nofollow"`) quando há pelo menos outra loja. Se a oferta atual não for a mais barata, mostra a faixa "Encontramos mais barato em …" acima do botão de compra.
+- **Preço unitário**: títulos com uma única indicação clara de peso/volume/contagem (ex.: `1kg`, `500ml`, `12 unidades`, `100g`) geram `R$ X/kg`, `R$ X/L` ou `R$ X/un`, exibido abaixo do preço na página e nos cards. Títulos ambíguos (ex.: `12 unidades 350ml` ou `2x 500ml`) não exibem preço unitário.
+- GTIN por fonte: Awin (`product.gtin`/`ean`/`identifiers` ou feed), Mercado Livre (`attributes` GTIN/EAN quando presente) e campos opcionais de Lomadee/Admitad; sem scraping adicional.
+- Backfill: docs antigos foram preenchidos com `gtin`, `chaveProduto` e `precoUnidade`; novas ofertas e atualizações de título/preço/loja/GTIN recalculam os campos automaticamente. Nenhum índice composto novo é necessário (consulta por igualdade em `chaveProduto` + filtros em memória).
+
 ## Inspirações open source
 
 - [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`).
+- [jez500/pricebuddy](https://github.com/jez500/pricebuddy) (GPL-3.0) — apenas inspiração conceitual para comparação entre varejistas e preço unitário; nenhum código foi adaptado.
+- [Cybrarist/Discount-Bandit](https://github.com/Cybrarist/Discount-Bandit) (sem licença) — apenas inspiração conceitual; nenhum código foi adaptado.

@@ -37,6 +37,8 @@ interface AwinProgramme {
 interface AwinApiProduct {
   uniqueProductId?: string;
   advertiserIds?: Array<string | number>;
+  gtin?: string;
+  ean?: string;
   product?: {
     id?: string;
     title?: string;
@@ -47,6 +49,13 @@ interface AwinApiProduct {
     imageLink?: string;
     googleProductCategory?: string;
     productType?: string;
+    gtin?: string;
+    ean?: string;
+    identifiers?: {
+      gtin?: string;
+      ean?: string;
+      upc?: string;
+    };
   };
 }
 
@@ -197,6 +206,14 @@ function toSyncInput(
     loja: advertiserName,
     imagemUrl: details.imageLink || null,
     urlAfiliado: buildAwinDeepLink(advertiserId, publisherId, destinationUrl),
+    gtin:
+      details.gtin ||
+      details.ean ||
+      details.identifiers?.gtin ||
+      details.identifiers?.ean ||
+      product.gtin ||
+      product.ean ||
+      null,
     categoria: mapAwinCategory({
       googleCategory: details.googleProductCategory,
       productType: details.productType,
@@ -407,6 +424,7 @@ async function syncFromFeedUrl(feedUrl: string): Promise<ResultadoRotaAwin> {
       loja: product.merchant_name || product.advertiser || 'Loja Parceira Awin',
       imagemUrl: product.large_image || product.aw_image_url || product.image_url || '',
       urlAfiliado: product.awin_deep_link || product.url || '',
+      gtin: product.gtin || product.ean || product.product_gtin || null,
       categoria: product.category_name || product.category || 'Ofertas',
       cupom: product.promotional_text || null,
       hot: true,

@@ -6,6 +6,7 @@ import { normalizeCategory } from '@/lib/categories';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { avaliarTrust } from '@/lib/price-trust';
 import { processarAlertas } from '@/lib/alerts';
+import { calcularPrecoUnidade, extrairGtin, gerarChaveProduto } from '@/lib/product-match';
 
 function isValidHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -133,13 +134,18 @@ export async function POST(request: Request) {
       },
       now.getTime()
     );
+    const lojaFinal = (data.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira';
+    const gtin = extrairGtin(data.gtin) || extrairGtin(titulo);
 
     const novaOferta = {
       titulo,
       descricao: sanitizeHtml(data.descricao) || '<p>Oferta adicionada manualmente.</p>',
       preco,
       precoAntigo: precoAntigoFinal,
-      loja: (data.loja || 'Loja Parceira').toString().trim().slice(0, 80),
+      loja: lojaFinal,
+      gtin: gtin || null,
+      chaveProduto: gerarChaveProduto(titulo, { gtin, loja: lojaFinal }) || null,
+      precoUnidade: calcularPrecoUnidade(titulo, preco) || null,
       imagemUrl: data.imagemUrl || 'https://placehold.co/800x800?text=Sem+Imagem',
       urlAfiliado: data.urlAfiliado.trim(),
       cupom: cupomFinal,
@@ -313,6 +319,23 @@ export async function PATCH(request: Request) {
         cupomValidadeFinal = null;
         update.cupomValidade = null;
       }
+    }
+
+    // GTIN, chave do produto e preço unitário são derivados de título/preço/loja.
+    if (
+      update.titulo !== undefined ||
+      update.preco !== undefined ||
+      update.loja !== undefined ||
+      data.gtin !== undefined
+    ) {
+      const tituloFinal = typeof update.titulo === 'string' ? update.titulo : existing.titulo || '';
+      const lojaFinal = typeof update.loja === 'string' ? update.loja : existing.loja || '';
+      const gtinInformado =
+        data.gtin !== undefined ? extrairGtin(data.gtin) : extrairGtin(existing.gtin);
+      const gtinFinal = gtinInformado || extrairGtin(tituloFinal);
+      update.gtin = gtinFinal || null;
+      update.chaveProduto = gerarChaveProduto(tituloFinal, { gtin: gtinFinal, loja: lojaFinal }) || null;
+      update.precoUnidade = calcularPrecoUnidade(tituloFinal, precoFinal) || null;
     }
 
     const historicoAtual: { preco: number; data: Date }[] = Array.isArray(existing.precoHistorico)

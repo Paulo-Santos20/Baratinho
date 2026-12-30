@@ -5,6 +5,12 @@ import { buildUniqueSlug } from './slug';
 import { sanitizeHtml } from './sanitize';
 import { avaliarTrust, type OfertaTrustInput } from './price-trust';
 import { validarExpiracaoFonte } from './offer-validity';
+import {
+  calcularPrecoUnidade,
+  extrairGtin,
+  gerarChaveProduto,
+  type PrecoUnidade,
+} from './product-match';
 
 export type OfferSource = 'lomadee' | 'admitad' | 'awin' | 'mercadolivre' | 'shopee' | 'manual';
 
@@ -21,6 +27,8 @@ export interface SyncOfferInput {
   cupomValidade?: Date | string | number | null;
   /** Expiração explícita da oferta (fonte). Datas inválidas, passadas ou > 365 dias são ignoradas. */
   expiraEm?: Date | string | number | null;
+  /** GTIN/EAN do produto (8, 12, 13 ou 14 dígitos), quando a fonte oferecer. */
+  gtin?: string | null;
   categoria?: string | null;
   hot?: boolean;
 }
@@ -187,6 +195,9 @@ export async function syncOffers(
     cupomValidade: Date | null;
     expiraEm: Date | null;
     precoAntigoInformado: number;
+    gtin: string | null;
+    chaveProduto?: string;
+    precoUnidade: PrecoUnidade | null;
     hot?: boolean;
     publishAt?: Date;
   }
@@ -211,6 +222,8 @@ export async function syncOffers(
     seenIds.add(docId);
 
     const categoria = normalizeCategory(raw.categoria);
+    const loja = (raw.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira';
+    const gtin = extrairGtin(raw.gtin) || extrairGtin(titulo);
     pendingItems.push({
       externalId,
       docId,
@@ -219,12 +232,15 @@ export async function syncOffers(
       urlAfiliado,
       categoria: { nome: categoria.nome, slug: categoria.slug },
       imagemUrl: isValidHttpUrl(raw.imagemUrl) ? (raw.imagemUrl as string).trim() : PLACEHOLDER_IMAGE,
-      loja: (raw.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira',
+      loja,
       descricao: sanitizeHtml((raw.descricao || '').toString().slice(0, 5000)),
       cupom: raw.cupom ? String(raw.cupom).trim().slice(0, 60) : null,
       cupomValidade: toTimestampField(raw.cupomValidade),
       expiraEm: validarExpiracaoFonte(raw.expiraEm, nowMs),
       precoAntigoInformado: toPrice(raw.precoAntigo),
+      gtin,
+      chaveProduto: gerarChaveProduto(titulo, { gtin, loja }),
+      precoUnidade: calcularPrecoUnidade(titulo, preco),
       hot: raw.hot,
     });
   }
@@ -265,6 +281,9 @@ export async function syncOffers(
       cupomValidade,
       expiraEm,
       precoAntigoInformado,
+      gtin,
+      chaveProduto,
+      precoUnidade,
       hot,
       publishAt,
     } = item;
@@ -311,6 +330,9 @@ export async function syncOffers(
           cupom,
           cupomValidade,
           expiraEm,
+          gtin: gtin || null,
+          chaveProduto: chaveProduto || null,
+          precoUnidade: precoUnidade || null,
           ...(cupom
             ? {
                 cupomStatus: 'ativo',
@@ -412,6 +434,12 @@ export async function syncOffers(
         nowMs
       );
 
+      const gtinFinal = gtin || extrairGtin(existing.gtin) || null;
+      const chaveProdutoFinal =
+        gerarChaveProduto(titulo, { gtin: gtinFinal, loja }) ||
+        gerarChaveProduto(existing.titulo || '', { gtin: gtinFinal, loja: existing.loja || loja }) ||
+        null;
+
       const updateData: Record<string, any> = {
         titulo,
         descricao: descricao || existing.descricao || '<p>Oferta verificada pela nossa equipe.</p>',
@@ -425,6 +453,9 @@ export async function syncOffers(
         cupom: cupomFinal,
         cupomValidade: cupomValidadeFinal,
         expiraEm: expiraEmFinal,
+        gtin: gtinFinal,
+        chaveProduto: chaveProdutoFinal,
+        precoUnidade: precoUnidade || null,
         ativa: !expiradaFinal,
         primeiraVistaEm,
         ultimaSincronizacao: now,

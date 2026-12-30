@@ -93,6 +93,7 @@ export async function GET(request: Request) {
         loja: product.store?.name || product.seller || product.options?.[0]?.seller || 'Loja Parceira',
         imagemUrl: imagem,
         urlAfiliado: link,
+        gtin: product.gtin || product.ean || product.eanCode || null,
         categoria: product.category?.name || product.category || 'Ofertas',
         hot: true,
       });

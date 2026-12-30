@@ -98,6 +98,7 @@ export async function GET(request: Request) {
         loja: product.vendor || 'Loja Parceira',
         imagemUrl: product.picture || '',
         urlAfiliado: product.url || '',
+        gtin: product.barcode || product.gtin || product.ean || null,
         categoria: product.category || 'Ofertas',
         cupom: product.coupon || null,
         hot: true,

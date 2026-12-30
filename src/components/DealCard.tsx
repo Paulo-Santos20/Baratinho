@@ -269,6 +269,11 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
                     ,{deal.preco?.toFixed(2).split('.')[1]}
                   </span>
                 </div>
+                {deal.precoUnidade?.rotulo && (
+                  <span className="text-[10px] font-semibold text-slate-400 block truncate mt-0.5">
+                    {deal.precoUnidade.rotulo}
+                  </span>
+                )}
               </div>
 
               <a
