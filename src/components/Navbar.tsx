@@ -3,8 +3,9 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Searchbar from './Searchbar';
-import { Menu, UserCircle, LogOut, ShieldAlert, X, Heart, LayoutDashboard, PlusCircle } from 'lucide-react';
+import { Menu, UserCircle, LogOut, ShieldAlert, X, Heart, LayoutDashboard, PlusCircle, Bell } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { authFetch, NOTIFICACOES_CHANGED_EVENT } from '@/lib/api-client';
 import LogoMark from './LogoMark';
 
 const ADMIN_EMAIL = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'crossbrasil2018@gmail.com').toLowerCase();
@@ -12,9 +13,38 @@ const ADMIN_EMAIL = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'crossbrasil2018@gma
 export default function Navbar() {
   const { user, loading, signInWithGoogle, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [contagem, setContagem] = useState<{ uid: string; total: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
+  const naoLidas = user && contagem?.uid === user.uid ? contagem.total : 0;
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelado = false;
+    const carregarNaoLidas = async () => {
+      try {
+        const res = await authFetch('/api/notificacoes?unread=1');
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if (!cancelado) {
+          setContagem({ uid: user.uid, total: Math.max(0, Number(data?.naoLidas) || 0) });
+        }
+      } catch {
+        /* silencioso: o sininho não pode atrapalhar a navegação */
+      }
+    };
+    carregarNaoLidas();
+    const aoFocar = () => carregarNaoLidas();
+    const aoMudar = () => carregarNaoLidas();
+    window.addEventListener('focus', aoFocar);
+    window.addEventListener(NOTIFICACOES_CHANGED_EVENT, aoMudar);
+    return () => {
+      cancelado = true;
+      window.removeEventListener('focus', aoFocar);
+      window.removeEventListener(NOTIFICACOES_CHANGED_EVENT, aoMudar);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -70,6 +100,20 @@ export default function Navbar() {
               {user ? (
                 <div className="hidden sm:flex items-center gap-3">
                   <Link
+                    href="/perfil?tab=alertas"
+                    onClick={() => window.dispatchEvent(new Event('baratinho:open-alertas'))}
+                    aria-label={naoLidas > 0 ? `Notificações (${naoLidas} não lidas)` : 'Notificações'}
+                    title="Notificações"
+                    className="relative p-2.5 text-slate-400 hover:text-orange-500 transition-colors bg-slate-50 rounded-full hover:bg-orange-50"
+                  >
+                    <Bell size={18} strokeWidth={2.5} />
+                    {naoLidas > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center leading-none">
+                        {naoLidas > 99 ? '99+' : naoLidas}
+                      </span>
+                    )}
+                  </Link>
+                  <Link
                     href="/perfil"
                     className="flex items-center gap-2 bg-slate-50 pl-2 pr-4 py-1.5 rounded-full border border-slate-100 transition-colors hover:bg-slate-100"
                     title="Meu perfil"
@@ -123,6 +167,17 @@ export default function Navbar() {
           <MobileLink href="/busca?sort=destaques" icon={<ShieldAlert size={18} />} label="Destaques" onNavigate={() => setMenuOpen(false)} />
           <MobileLink href="/cupons" icon={<PlusCircle size={18} />} label="Cupons" onNavigate={() => setMenuOpen(false)} />
           <MobileLink href="/perfil" icon={<UserCircle size={18} />} label="Meu Perfil" onNavigate={() => setMenuOpen(false)} />
+          {user && (
+            <MobileLink
+              href="/perfil?tab=alertas"
+              icon={<Bell size={18} />}
+              label={naoLidas > 0 ? `Notificações (${naoLidas})` : 'Notificações'}
+              onNavigate={() => {
+                setMenuOpen(false);
+                window.dispatchEvent(new Event('baratinho:open-alertas'));
+              }}
+            />
+          )}
           {isAdmin && (
             <>
               <div className="h-px bg-slate-100 my-2" />

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { syncOffers, type SyncOfferInput } from '@/lib/sync';
+import { processarAlertas } from '@/lib/alerts';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -64,6 +65,7 @@ export async function GET(request: Request) {
     });
 
     const result = await syncOffers('mercadolivre', items);
+    const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
     return NextResponse.json({
       status: '✅ MERCADO LIVRE: Sincronização concluída com sucesso!',
@@ -75,6 +77,7 @@ export async function GET(request: Request) {
       semAlteracao: result.iguais,
       ignorados: result.ignorados,
       erros: result.erros,
+      alertasNotificados: alertas?.notificados ?? 0,
     });
   } catch (error: any) {
     console.error('🔥 ERRO NA API DO MERCADO LIVRE:', error);

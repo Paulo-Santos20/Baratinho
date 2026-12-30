@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { syncOffers, type SyncOfferInput } from '@/lib/sync';
+import { processarAlertas } from '@/lib/alerts';
 
 export const dynamic = 'force-dynamic';
 export const fetchCache = 'force-no-store';
@@ -73,6 +74,7 @@ export async function GET(request: Request) {
     }
 
     const result = await syncOffers('lomadee', items);
+    const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
     return NextResponse.json({
       status: '✅ ARRASTÃO CONCLUÍDO!',
@@ -84,6 +86,7 @@ export async function GET(request: Request) {
       produtosIgnoradosOuEsgotados: result.ignorados + desconsiderados,
       erros: result.erros,
       totalProcessado: products.length,
+      alertasNotificados: alertas?.notificados ?? 0,
     });
   } catch (error: any) {
     console.error('🔥 ERRO FATAL NA API DA LOMADEE:', error);

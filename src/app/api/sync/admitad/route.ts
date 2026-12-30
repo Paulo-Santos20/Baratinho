@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { XMLParser } from 'fast-xml-parser';
 import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { syncOffers, type SyncOfferInput } from '@/lib/sync';
+import { processarAlertas } from '@/lib/alerts';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -79,6 +80,7 @@ export async function GET(request: Request) {
       .filter((item) => item.externalId && item.externalId !== 'undefined');
 
     const result = await syncOffers('admitad', items, { deactivateMissing: true });
+    const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
     return NextResponse.json({
       status: '✅ ADMITAD (XML): Feed REAL sincronizado com sucesso!',
@@ -91,6 +93,7 @@ export async function GET(request: Request) {
       desativados: result.desativados,
       preservadosNaJanela: result.preservados,
       erros: result.erros,
+      alertasNotificados: alertas?.notificados ?? 0,
     });
   } catch (error: any) {
     console.error('🔥 ERRO NA API DA ADMITAD (XML):', error);

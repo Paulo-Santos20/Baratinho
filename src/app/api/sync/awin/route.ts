@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { getOfferDripWindowMs, syncOffers, type SyncOfferInput } from '@/lib/sync';
+import { processarAlertas } from '@/lib/alerts';
 import { mapAwinCategory } from '@/lib/categories';
 
 export const dynamic = 'force-dynamic';
@@ -285,6 +286,7 @@ async function syncFromAwinApi(token: string) {
   );
 
   const result = await syncOffers('awin', items, { deactivateMissing: true });
+  const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
   return NextResponse.json({
     status: '✅ AWIN: ofertas sincronizadas via API oficial!',
@@ -307,6 +309,7 @@ async function syncFromAwinApi(token: string) {
     preservadosNaJanela: result.preservados,
     erros: result.erros,
     falhas,
+    alertasNotificados: alertas?.notificados ?? 0,
   });
 }
 
@@ -365,6 +368,7 @@ async function syncFromFeedUrl(feedUrl: string) {
     .filter((item) => item.externalId && item.externalId !== 'undefined');
 
   const result = await syncOffers('awin', items, { deactivateMissing: true });
+  const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
   return NextResponse.json({
     status: '✅ AWIN: Feed REAL sincronizado com sucesso!',
@@ -378,6 +382,7 @@ async function syncFromFeedUrl(feedUrl: string) {
     desativados: result.desativados,
     preservadosNaJanela: result.preservados,
     erros: result.erros,
+    alertasNotificados: alertas?.notificados ?? 0,
   });
 }
 

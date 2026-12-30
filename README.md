@@ -112,6 +112,15 @@ O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure
 - Cards e página do produto mostram o selo "Termina em …", em vermelho quando faltam menos de 48h.
 - O sync grava `expiraEm` e desativa ofertas vencidas com `ativa: false`, `desativadaEm` e `motivoDesativacao: 'expirada'` (as ausentes do sync continuam usando `motivoDesativacao: 'ausente'` após a retenção de 7 dias).
 
+## Alertas de preço e pedidos
+
+- `src/lib/alerts.ts` concentra as regras: `criarAlerta`, `listarAlertas`, `atualizarAlerta`, `removerAlerta`, `processarAlertas`, `listarNotificacoes` e `marcarLidas`.
+- Dois tipos de alerta: **produto** (`ofertaId` + `precoAlvo`, criado em `/p/[slug]`) e **busca/pedido** (`termo` + `precoAlvo`, criado em `/busca` e no perfil). Limite de 30 alertas ativos por usuário.
+- Notificações são gravadas em `usuarios/{uid}/notificacoes` (leitura só pela API autenticada) e exibidas na aba "Meus Alertas" do perfil, com badge de não lidas no sininho da navbar (`/perfil?tab=alertas`). Ainda não há envio de e-mail (in-app primeiro).
+- `processarAlertas` roda após o sync (`awin`, `lomadee`, `admitad`, `mercadolivre`) e após `POST`/`PATCH` em `/api/ofertas`. Para produto, avisa quando o preço fica `<= precoAlvo` e menor que o último preço avisado; para pedido, casa título com todos os tokens do termo (sem acento), `preco <= precoAlvo`, e deduplica por `{alertaId}_{ofertaId}` (máx. 3 avisos por alerta e 5 por usuário por execução, teto de 200 notificações).
+- APIs: `/api/alertas` (`GET`, `POST`, `PATCH`, `DELETE ?id=`) e `/api/notificacoes` (`GET`, `GET ?unread=1`, `POST { id }` ou `{ todas: true }`).
+- Ofertas expiradas, agendadas (drip) ou inativas nunca geram notificação; pausar/remover um alerta para de notificar.
+
 ## Inspirações open source
 
 - [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`).

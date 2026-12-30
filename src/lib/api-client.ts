@@ -23,3 +23,11 @@ export function notifyFavoritesChanged() {
     window.dispatchEvent(new CustomEvent(FAVORITES_CHANGED_EVENT));
   }
 }
+
+export const NOTIFICACOES_CHANGED_EVENT = 'baratinho:notificacoes-changed';
+
+export function notifyNotificationsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(NOTIFICACOES_CHANGED_EVENT));
+  }
+}

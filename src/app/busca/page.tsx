@@ -3,6 +3,7 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import DealCard from '@/components/DealCard';
 import Navbar from '@/components/Navbar';
+import SearchAlertButton from '@/components/SearchAlertButton';
 import { Filter, LayoutGrid, List as ListIcon, Star, Clock, TrendingDown, ToggleLeft, ToggleRight, HeartCrack, Sparkles, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getRecentOffers, type OfertaSerializada } from '@/lib/offers-server';
 import { getSiteUrl } from '@/lib/site';
@@ -229,6 +230,11 @@ export default async function BuscaPage({
                 >
                   <TrendingDown size={18} /> Menor Preço
                 </Link>
+              </div>
+            )}
+            {termoBusca.trim().length >= 2 && (
+              <div className="mb-8">
+                <SearchAlertButton termo={termoBusca} />
               </div>
             )}
           </header>

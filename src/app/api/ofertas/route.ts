@@ -5,6 +5,7 @@ import { buildUniqueSlug } from '@/lib/slug';
 import { normalizeCategory } from '@/lib/categories';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { avaliarTrust } from '@/lib/price-trust';
+import { processarAlertas } from '@/lib/alerts';
 
 function isValidHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -172,6 +173,23 @@ export async function POST(request: Request) {
     };
 
     const docRef = await getAdminDb().collection('ofertas').add(novaOferta);
+    await processarAlertas([
+      {
+        id: docRef.id,
+        docId: docRef.id,
+        titulo,
+        preco,
+        precoAnterior: null,
+        precoAntigo: precoAntigoFinal,
+        slug,
+        categoriaSlug: categoria.slug,
+        loja: novaOferta.loja,
+        imagemUrl: novaOferta.imagemUrl,
+        origem: 'manual',
+        novidade: true,
+        precoCaiu: false,
+      },
+    ]).catch(() => null);
     return NextResponse.json({ success: true, id: docRef.id, slug });
   } catch (error) {
     console.error('Erro ao salvar oferta:', error);
@@ -347,6 +365,28 @@ export async function PATCH(request: Request) {
 
     update.dataAtualizacao = now;
     await ref.update(update);
+
+    if (precoMudou && precoFinal < precoAnterior) {
+      const categoriaAtual = update.categoriaSlug || existing.categoriaSlug || normalizeCategory(existing.categoria).slug;
+      await processarAlertas([
+        {
+          id,
+          docId: id,
+          titulo: (update.titulo as string) || existing.titulo || '',
+          preco: precoFinal,
+          precoAnterior,
+          precoAntigo: precoAntigoFinal,
+          slug: existing.slug || '',
+          categoriaSlug: categoriaAtual,
+          loja: (update.loja as string) || existing.loja || '',
+          imagemUrl: (update.imagemUrl as string) || existing.imagemUrl || '',
+          origem: existing.origem || 'manual',
+          novidade: false,
+          precoCaiu: true,
+        },
+      ]).catch(() => null);
+    }
+
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Erro ao editar oferta:', error);

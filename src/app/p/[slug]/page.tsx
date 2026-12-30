@@ -10,6 +10,7 @@ import ShareButtons from '@/components/ShareButtons';
 import PriceChartLazy from '@/components/PriceChartLazy';
 import StoreLogo from '@/components/StoreLogo';
 import OfferScore from '@/components/OfferScore';
+import PriceAlertButton from '@/components/PriceAlertButton';
 import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw, Timer } from 'lucide-react';
 import { getOfferBySlug, getRelatedOffers } from '@/lib/offers-server';
 import { avaliarTrust } from '@/lib/price-trust';
@@ -295,6 +296,8 @@ export default async function ProductPage({ params }: PageProps) {
                       urlProduto={`${siteUrl}/p/${deal.slug || slug}`}
                       initialLikes={deal.likes || []}
                     />
+
+                    <PriceAlertButton dealId={deal.id} precoAtual={preco} />
                   </div>
                 </div>
               </div>
