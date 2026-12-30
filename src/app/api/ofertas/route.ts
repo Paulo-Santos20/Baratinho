@@ -48,6 +48,7 @@ function serializeOffer(doc: FirebaseFirestore.QueryDocumentSnapshot | FirebaseF
     ...data,
     dataCriacao: serializeDate(data.dataCriacao),
     ultimaSincronizacao: serializeDate(data.ultimaSincronizacao),
+    cupomValidade: serializeDate(data.cupomValidade),
     precoHistorico: Array.isArray(data.precoHistorico)
       ? data.precoHistorico.map((h: any) => ({ preco: h.preco, data: serializeDate(h.data) }))
       : [],
@@ -94,11 +95,26 @@ export async function POST(request: Request) {
     const now = new Date();
     const precoAntigoFinal = Number.isFinite(precoAntigo) && precoAntigo > preco ? precoAntigo : null;
     const cupomFinal = data.cupom ? String(data.cupom).trim().slice(0, 60) : null;
+    let cupomValidade: Date | null = null;
+    if (data.cupomValidade) {
+      cupomValidade = toDateOrNull(data.cupomValidade);
+      if (!cupomValidade) {
+        return NextResponse.json({ error: 'Validade do cupom inválida.' }, { status: 400 });
+      }
+    }
+    const cupomStatusFinal =
+      data.cupomStatus && ['ativo', 'expirado', 'invalido'].includes(data.cupomStatus)
+        ? data.cupomStatus
+        : cupomFinal
+          ? 'ativo'
+          : undefined;
     const trust = avaliarTrust(
       {
         preco,
         precoAntigo: precoAntigoFinal,
         cupom: cupomFinal,
+        cupomStatus: cupomStatusFinal,
+        cupomValidade,
         origem: 'manual',
         dataCriacao: now,
         primeiraVistaEm: now,
@@ -118,6 +134,14 @@ export async function POST(request: Request) {
       imagemUrl: data.imagemUrl || 'https://placehold.co/800x800?text=Sem+Imagem',
       urlAfiliado: data.urlAfiliado.trim(),
       cupom: cupomFinal,
+      cupomValidade,
+      ...(cupomFinal
+        ? {
+            cupomStatus: cupomStatusFinal || 'ativo',
+            cupomReportes: { funcionou: 0, naoFuncionou: 0 },
+            cupomUltimaVerificacao: now,
+          }
+        : {}),
       categoria: categoria.nome,
       categoriaSlug: categoria.slug,
       slug,
@@ -196,6 +220,23 @@ export async function PATCH(request: Request) {
     }
     if (data.ativa !== undefined) update.ativa = Boolean(data.ativa);
     if (data.hot !== undefined) update.hot = Boolean(data.hot);
+    if (data.cupomStatus !== undefined) {
+      if (data.cupomStatus !== null && !['ativo', 'expirado', 'invalido'].includes(data.cupomStatus)) {
+        return NextResponse.json({ error: 'Status de cupom inválido.' }, { status: 400 });
+      }
+      update.cupomStatus = data.cupomStatus;
+    }
+    if (data.cupomValidade !== undefined) {
+      if (data.cupomValidade === null || data.cupomValidade === '') {
+        update.cupomValidade = null;
+      } else {
+        const validade = toDateOrNull(data.cupomValidade);
+        if (!validade) {
+          return NextResponse.json({ error: 'Validade do cupom inválida.' }, { status: 400 });
+        }
+        update.cupomValidade = validade;
+      }
+    }
 
     if (Object.keys(update).length === 0) {
       return NextResponse.json({ error: 'Nenhum campo para atualizar.' }, { status: 400 });
@@ -213,6 +254,28 @@ export async function PATCH(request: Request) {
           ? Number(existing.precoAntigo)
           : null;
     const cupomFinal = update.cupom !== undefined ? update.cupom : existing.cupom ?? null;
+    const cupomAnterior = existing.cupom || null;
+    const cupomMudou = update.cupom !== undefined && (cupomFinal || null) !== cupomAnterior;
+    let cupomStatusFinal: string | undefined =
+      update.cupomStatus !== undefined ? update.cupomStatus ?? undefined : existing.cupomStatus;
+    let cupomValidadeFinal: Date | null =
+      update.cupomValidade !== undefined ? (update.cupomValidade as Date | null) : toDateOrNull(existing.cupomValidade);
+    let cupomReportesFinal = existing.cupomReportes;
+
+    if (cupomMudou) {
+      // Cupom trocado no admin: zera votos antigos e reinicia o status.
+      cupomReportesFinal = { funcionou: 0, naoFuncionou: 0 };
+      update.cupomReportes = cupomReportesFinal;
+      update.cupomUltimaVerificacao = now;
+      if (data.cupomStatus === undefined) {
+        cupomStatusFinal = cupomFinal ? 'ativo' : undefined;
+        update.cupomStatus = cupomStatusFinal ?? null;
+      }
+      if (data.cupomValidade === undefined) {
+        cupomValidadeFinal = null;
+        update.cupomValidade = null;
+      }
+    }
 
     const historicoAtual: { preco: number; data: Date }[] = Array.isArray(existing.precoHistorico)
       ? existing.precoHistorico
@@ -242,9 +305,9 @@ export async function PATCH(request: Request) {
         preco: precoFinal,
         precoAntigo: precoAntigoFinal,
         cupom: cupomFinal,
-        cupomStatus: existing.cupomStatus,
-        cupomValidade: existing.cupomValidade,
-        cupomReportes: existing.cupomReportes,
+        cupomStatus: cupomStatusFinal,
+        cupomValidade: cupomValidadeFinal,
+        cupomReportes: cupomReportesFinal,
         lojaVerificada: Boolean(existing.lojaVerificada),
         origem: existing.origem || 'manual',
         hot: update.hot !== undefined ? update.hot : existing.hot,

@@ -8,6 +8,7 @@ import {
   type DescontoInfo,
   type NotaParte,
 } from './price-trust';
+import { cupomEstaValido } from './coupons';
 
 export type OfertaSerializada = Omit<
   Oferta,
@@ -147,6 +148,16 @@ export async function getUpcomingOffers(limit = 240): Promise<OfertaSerializada[
     .limit(limit)
     .get();
   return snapshot.docs.map((doc) => serializeOffer(doc.id, doc.data()));
+}
+
+/**
+ * Cupons válidos (oferta publicada, ativa, cupom não invalidado/expirado e dentro da validade).
+ * Usado pela página /cupons, /cupons/[loja] e pelo sitemap.
+ */
+export async function getActiveCoupons(limit = 1000): Promise<OfertaSerializada[]> {
+  const offers = await getRecentOffers(limit);
+  const agora = Date.now();
+  return offers.filter((offer) => offer.ativa !== false && cupomEstaValido(offer, agora));
 }
 
 export async function getRelatedOffers(categoria: string, excludeId: string, limit = 4): Promise<OfertaSerializada[]> {

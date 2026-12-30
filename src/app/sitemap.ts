@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next';
 import { getSiteUrl } from '@/lib/site';
 import { isFirebaseAdminConfigured, getAdminDb } from '@/lib/firebase-admin';
 import { normalizeCategory } from '@/lib/categories';
+import { cupomEstaValido, slugLoja } from '@/lib/coupons';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 3600;
@@ -27,7 +28,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .limit(1000)
       .get();
     const categories = new Set<string>();
+    const storeSlugs = new Set<string>();
     const offers: MetadataRoute.Sitemap = [];
+    const agora = Date.now();
 
     snapshot.docs.forEach((doc) => {
       const data = doc.data();
@@ -40,6 +43,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           priority: 0.7,
         });
       }
+      if (cupomEstaValido(data as any, agora)) {
+        const lojaSlug = slugLoja(data.loja);
+        if (lojaSlug) storeSlugs.add(lojaSlug);
+      }
       categories.add(normalizeCategory(data.categoria).slug);
     });
 
@@ -49,7 +56,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.6,
     }));
 
-    return [...staticRoutes, ...categoryRoutes, ...offers];
+    const storeRoutes: MetadataRoute.Sitemap = Array.from(storeSlugs).map((slug) => ({
+      url: `${base}/cupons/${slug}`,
+      changeFrequency: 'daily',
+      priority: 0.5,
+    }));
+
+    return [...staticRoutes, ...categoryRoutes, ...storeRoutes, ...offers];
   } catch (error) {
     console.error('Erro ao gerar sitemap:', error);
     return staticRoutes;

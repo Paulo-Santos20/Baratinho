@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { authFetch, notifyFavoritesChanged } from '@/lib/api-client';
 import StoreLogo from '@/components/StoreLogo';
 import { avaliarTrust, type DescontoInfo, type NotaOferta } from '@/lib/price-trust';
+import { badgeValidade, cupomEstaValido, temCupom } from '@/lib/coupons';
 
 // ENGRENAGEM DE TEMPO
 const formatTimeAgo = (dateInput: any) => {
@@ -85,6 +86,8 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
   const pctConferido = Math.round(desconto.descontoPct || 0);
   const badgeConferido = desconto.status === 'conferido' && pctConferido > 0;
   const motivoDesconto = desconto.motivos?.join(' ') || '';
+  const cupomAtivo = temCupom(deal) && cupomEstaValido(deal);
+  const cupomBadge = cupomAtivo ? badgeValidade(deal) : null;
 
   const handleFavoriteClick = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -217,10 +220,17 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
               {deal.titulo || 'Produto sem título'}
             </h3>
 
-            {deal.cupom && (
-              <div className="inline-flex items-center gap-1 bg-red-50 text-red-600 px-2 py-1 rounded-md border border-red-100 font-bold uppercase text-[9px] tracking-wider mb-2 max-w-full truncate">
-                <Tag size={10} strokeWidth={2.5} className="flex-shrink-0" />
-                <span className="truncate">{deal.cupom}</span>
+            {cupomAtivo && (
+              <div className="flex flex-wrap items-center gap-1 mb-2">
+                <div className="inline-flex items-center gap-1 bg-red-50 text-red-600 px-2 py-1 rounded-md border border-red-100 font-bold uppercase text-[9px] tracking-wider max-w-full truncate">
+                  <Tag size={10} strokeWidth={2.5} className="flex-shrink-0" />
+                  <span className="truncate">{deal.cupom}</span>
+                </div>
+                {cupomBadge && (
+                  <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-1 rounded-md whitespace-nowrap">
+                    <Clock size={9} strokeWidth={3} /> {cupomBadge}
+                  </span>
+                )}
               </div>
             )}
           </Link>

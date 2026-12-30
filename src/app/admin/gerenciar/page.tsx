@@ -21,10 +21,27 @@ interface OfertaAdmin {
   imagemUrl?: string;
   urlAfiliado?: string;
   cupom?: string | null;
+  cupomValidade?: string | null;
+  cupomStatus?: string | null;
+  cupomReportes?: { funcionou?: number; naoFuncionou?: number } | null;
   categoria?: string;
   ativa?: boolean;
   hot?: boolean;
   dataCriacao?: string;
+}
+
+function paraDatetimeLocal(valor?: string | null): string {
+  if (!valor) return '';
+  const d = new Date(valor);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function deDatetimeLocal(valor: string): string | null {
+  if (!valor) return null;
+  const d = new Date(valor);
+  return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 export default function GerenciarOfertasAdmin() {
@@ -235,6 +252,13 @@ export default function GerenciarOfertasAdmin() {
                         >
                           {oferta.ativa === false ? 'Inativa' : 'Ativa'}
                         </span>
+                        {(oferta.cupom || oferta.cupomStatus) && (
+                          <div className="mt-1.5 text-[10px] font-bold text-slate-400">
+                            {oferta.cupom ? `Cupom: ${oferta.cupom}` : 'Cupom'}
+                            {` · 👍 ${oferta.cupomReportes?.funcionou || 0} 👎 ${oferta.cupomReportes?.naoFuncionou || 0}`}
+                            {oferta.cupomStatus ? ` · ${oferta.cupomStatus}` : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="p-4 text-right whitespace-nowrap">
                         <button
@@ -340,6 +364,25 @@ export default function GerenciarOfertasAdmin() {
                   onChange={(e) => setEditando({ ...editando, cupom: e.target.value })}
                   className="input-base uppercase"
                 />
+              </Field>
+              <Field label="Validade do cupom">
+                <input
+                  type="datetime-local"
+                  value={paraDatetimeLocal(editando.cupomValidade)}
+                  onChange={(e) => setEditando({ ...editando, cupomValidade: deDatetimeLocal(e.target.value) })}
+                  className="input-base"
+                />
+              </Field>
+              <Field label="Status do cupom">
+                <select
+                  value={editando.cupomStatus || 'ativo'}
+                  onChange={(e) => setEditando({ ...editando, cupomStatus: e.target.value })}
+                  className="input-base"
+                >
+                  <option value="ativo">Ativo</option>
+                  <option value="expirado">Expirado</option>
+                  <option value="invalido">Inválido (reportado)</option>
+                </select>
               </Field>
               <Field label="Categoria">
                 <input

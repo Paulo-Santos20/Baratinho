@@ -321,7 +321,14 @@ export function calcularNota(
   }
 
   // Confiança (0–20)
-  const cupomAtivo = Boolean(oferta.cupom && oferta.cupomStatus !== 'invalido' && oferta.cupomStatus !== 'expirado');
+  const cupomValidadeMs = toMillisSeguro(oferta.cupomValidade);
+  const cupomVencido = cupomValidadeMs > 0 && cupomValidadeMs <= agora;
+  const cupomAtivo = Boolean(
+    oferta.cupom &&
+      oferta.cupomStatus !== 'invalido' &&
+      oferta.cupomStatus !== 'expirado' &&
+      !cupomVencido
+  );
   const lojaVerificada = Boolean(oferta.lojaVerificada);
   const origemOficial = FONTES_OFICIAIS.has(String(oferta.origem || '').toLowerCase());
   const pontosConfianca = (lojaVerificada ? 8 : 0) + (origemOficial ? 6 : 0) + (cupomAtivo ? 6 : 0);

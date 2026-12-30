@@ -17,6 +17,7 @@ export interface SyncOfferInput {
   imagemUrl?: string | null;
   urlAfiliado: string;
   cupom?: string | null;
+  cupomValidade?: Date | string | number | null;
   categoria?: string | null;
   hot?: boolean;
 }
@@ -180,6 +181,7 @@ export async function syncOffers(
     loja: string;
     descricao: string;
     cupom: string | null;
+    cupomValidade: Date | null;
     precoAntigoInformado: number;
     hot?: boolean;
     publishAt?: Date;
@@ -216,6 +218,7 @@ export async function syncOffers(
       loja: (raw.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira',
       descricao: sanitizeHtml((raw.descricao || '').toString().slice(0, 5000)),
       cupom: raw.cupom ? String(raw.cupom).trim().slice(0, 60) : null,
+      cupomValidade: toTimestampField(raw.cupomValidade),
       precoAntigoInformado: toPrice(raw.precoAntigo),
       hot: raw.hot,
     });
@@ -254,6 +257,7 @@ export async function syncOffers(
       loja,
       descricao,
       cupom,
+      cupomValidade,
       precoAntigoInformado,
       hot,
       publishAt,
@@ -273,6 +277,8 @@ export async function syncOffers(
             preco,
             precoAntigo,
             cupom,
+            cupomStatus: cupom ? 'ativo' : undefined,
+            cupomValidade,
             origem: source,
             hot: hot ?? true,
             dataCriacao: publishDate,
@@ -297,6 +303,14 @@ export async function syncOffers(
           categoria: categoria.nome,
           categoriaSlug: categoria.slug,
           cupom,
+          cupomValidade,
+          ...(cupom
+            ? {
+                cupomStatus: 'ativo',
+                cupomReportes: { funcionou: 0, naoFuncionou: 0 },
+                cupomUltimaVerificacao: now,
+              }
+            : {}),
           dataCriacao: publishDate,
           primeiraVistaEm: now,
           ultimaSincronizacao: now,
@@ -360,15 +374,23 @@ export async function syncOffers(
         toTimestampField(existing.dataCriacao) ||
         now;
       const cupomFinal = cupom ?? existing.cupom ?? null;
+      const cupomMudou = Boolean(cupom) && cupom !== (existing.cupom || null);
+      const cupomStatusFinal = cupomMudou ? 'ativo' : existing.cupomStatus;
+      const cupomValidadeFinal = cupomMudou
+        ? cupomValidade
+        : cupomValidade ?? toTimestampField(existing.cupomValidade);
+      const cupomReportesFinal = cupomMudou
+        ? { funcionou: 0, naoFuncionou: 0 }
+        : existing.cupomReportes;
       const dataCriacaoFinal = precoCaiu ? now : toTimestampField(existing.dataCriacao) || now;
       const cache = camposTrust(
         {
           preco,
           precoAntigo,
           cupom: cupomFinal,
-          cupomStatus: existing.cupomStatus,
-          cupomValidade: existing.cupomValidade,
-          cupomReportes: existing.cupomReportes,
+          cupomStatus: cupomStatusFinal,
+          cupomValidade: cupomValidadeFinal,
+          cupomReportes: cupomReportesFinal,
           lojaVerificada: Boolean(existing.lojaVerificada),
           origem: source,
           hot: existing.hot,
@@ -392,12 +414,20 @@ export async function syncOffers(
         categoria: categoria.nome,
         categoriaSlug: categoria.slug,
         cupom: cupomFinal,
+        cupomValidade: cupomValidadeFinal,
         ativa: true,
         primeiraVistaEm,
         ultimaSincronizacao: now,
         origem: source,
         ...cache,
       };
+
+      if (cupomMudou) {
+        // Cupom novo da loja: zera votos antigos e volta a ficar ativo.
+        updateData.cupomReportes = cupomReportesFinal;
+        updateData.cupomStatus = 'ativo';
+        updateData.cupomUltimaVerificacao = now;
+      }
 
       if (precoMudou) {
         updateData.precoHistorico = historicoAtual;

@@ -96,6 +96,14 @@ O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure
 - O cache (`nota`, `precoComum`, `descontoStatus`, `descontoPct`) é gravado no sync e no admin, mas a leitura sempre recalcula a partir dos dados (funciona mesmo sem backfill).
 - `primeiraVistaEm` registra quando o produto foi visto pela primeira vez e não é resetado quando o preço cai (ao contrário de `dataCriacao`, usada para o drip/volta ao topo).
 
+## Cupons
+
+- `src/lib/coupons.ts` concentra as regras: validade (`cupomValidade`), status (`cupomStatus`: `ativo`, `expirado`, `invalido`) e votos da comunidade (`cupomReportes`).
+- Usuários logados votam "Funcionou" / "Não funcionou" em `/api/cupons/reportar` (1 voto por usuário por oferta, alterável); com 3+ votos "não funcionou" e maioria negativa o cupom é invalidado automaticamente e some da home, da página do produto e de `/cupons`.
+- Quando o sync traz um cupom diferente para a mesma oferta, os votos são zerados e o status volta a `ativo`.
+- Páginas: `/cupons` (busca por loja/cupom/produto, agrupamento por loja) e `/cupons/[loja]` (SEO, incluída no sitemap). No admin (`/admin/gerenciar`) é possível editar `cupomValidade` e `cupomStatus` e ver os votos.
+- Limpeza por retenção/expiração: cupons de ofertas inativas, agendadas (drip) ou expiradas não são exibidos.
+
 ## Inspirações open source
 
 - [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`).

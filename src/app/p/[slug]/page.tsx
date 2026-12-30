@@ -13,6 +13,7 @@ import OfferScore from '@/components/OfferScore';
 import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw } from 'lucide-react';
 import { getOfferBySlug, getRelatedOffers } from '@/lib/offers-server';
 import { avaliarTrust } from '@/lib/price-trust';
+import { cupomEstaValido, cupomValidadeMs, statusCupom } from '@/lib/coupons';
 import { sanitizeHtml, stripHtml } from '@/lib/sanitize';
 import { formatBRL, getSiteUrl, SITE_NAME } from '@/lib/site';
 import { normalizeCategory } from '@/lib/categories';
@@ -109,6 +110,10 @@ export default async function ProductPage({ params }: PageProps) {
   const pctConferido = Math.round(desconto.descontoPct || 0);
   const badgeConferido = desconto.status === 'conferido' && pctConferido > 0;
   const motivoDesconto = desconto.motivos.join(' ');
+
+  const cupomStatusEfetivo = statusCupom(deal);
+  const cupomValido = cupomEstaValido(deal);
+  const cupomValidade = cupomValidadeMs(deal) || null;
 
   const precoFormatadoCompleto = formatBRL(preco);
   const tempoAtras = formatRelativeTime(deal.dataCriacao);
@@ -244,7 +249,15 @@ export default async function ProductPage({ params }: PageProps) {
                     ) : null}
                   </div>
 
-                  {deal.cupom && <CouponCopy cupom={deal.cupom} />}
+                  {deal.cupom && (
+                    <CouponCopy
+                      cupom={deal.cupom}
+                      dealId={deal.id}
+                      status={cupomStatusEfetivo}
+                      validade={cupomValidade}
+                      reportes={deal.cupomReportes || null}
+                    />
+                  )}
 
                   <div className="space-y-3 mt-auto">
                     <a
@@ -349,7 +362,13 @@ export default async function ProductPage({ params }: PageProps) {
                   <Tag size={16} className="text-slate-400" />
                 </div>
                 <span className="text-sm font-medium">
-                  {deal.cupom ? `Use o cupom ${deal.cupom} na finalização da compra.` : 'Confira se há cupons disponíveis na loja.'}
+                  {deal.cupom && cupomValido
+                    ? `Use o cupom ${deal.cupom} na finalização da compra.`
+                    : deal.cupom && cupomStatusEfetivo === 'invalido'
+                      ? 'Este cupom foi marcado como inválido pela comunidade.'
+                      : deal.cupom && cupomStatusEfetivo === 'expirado'
+                        ? 'O cupom desta oferta expirou. Confira se há cupons ativos na loja.'
+                        : 'Confira se há cupons disponíveis na loja.'}
                 </span>
               </li>
               <li className="flex items-center gap-3 text-slate-600">
