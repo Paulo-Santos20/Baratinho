@@ -234,6 +234,11 @@ const CONTEXTO_NAO_UNIDADE = new RegExp(
       'forno', 'micro-ondas', 'microondas', 'cafeteira', 'liquidificador',
       'aspirador', 'purificador', 'bebedouro', 'ar condicionado', 'climatizador',
       'umidificador', 'televisao', 'smart tv', 'tv', 'monitor', 'soundbar',
+      'pen drive', 'pendrive', 'usb', 'ssd', 'hd', 'memoria', 'cartao', 'processador',
+      'ryzen', 'intel', 'placa de video', 'placa-mae', 'nobreak', 'roteador', 'modem',
+      'impressora', 'scanner', 'console', 'playstation', 'xbox', 'nintendo',
+      'headset', 'fone', 'mouse', 'teclado', 'webcam', 'caixa de som',
+      'mochila', 'bolsa', 'mala', 'bomba', 'piscina', 'caixa dagua', 'reservatorio',
     ].join('|') +
     ')\\b'
 );
