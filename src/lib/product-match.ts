@@ -219,12 +219,38 @@ interface MatchUnidade {
   unidade: UnidadeBase;
 }
 
+/**
+ * Produtos em que número + unidade costuma ser especificação/capacidade do
+ * aparelho (ex.: "Fritadeira 8 Litros", "Lavadora 12kg", "Smartphone 5G 128GB")
+ * e não uma quantidade vendida — nesses casos o preço unitário enganaria.
+ */
+const CONTEXTO_NAO_UNIDADE = new RegExp(
+  '\\b(' +
+    [
+      'smartphone', 'celular', 'tablet', 'notebook', 'iphone', 'galaxy', 'redmi', 'realme',
+      'xiaomi', 'poco', 'motorola', 'samsung', 'apple', 'ipad', '5g', '4g', '3g', 'gb', 'tb', 'ram',
+      'frigobar', 'geladeira', 'refrigerador', 'freezer', 'cervejeira', 'adega',
+      'lavadora', 'lava e seca', 'maquina de lavar', 'air fryer', 'fritadeira',
+      'forno', 'micro-ondas', 'microondas', 'cafeteira', 'liquidificador',
+      'aspirador', 'purificador', 'bebedouro', 'ar condicionado', 'climatizador',
+      'umidificador', 'televisao', 'smart tv', 'tv', 'monitor', 'soundbar',
+    ].join('|') +
+    ')\\b'
+);
+
 function coletarMatches(titulo: string): MatchUnidade[] {
   const texto = normalizarBase(titulo);
   const matches: MatchUnidade[] = [];
 
   if (/\b\d+\s*[x×]\s*\d/.test(texto)) {
     // Ex.: "2x 500ml" / "3 x 1L": a multiplicação deixaria o cálculo ambíguo.
+    return [];
+  }
+  if (/\b\d+\s*\+\s*\d+\b/.test(texto)) {
+    // Ex.: "(1+1) 50ml": pacote combinado torna a quantidade ambígua.
+    return [];
+  }
+  if (CONTEXTO_NAO_UNIDADE.test(texto)) {
     return [];
   }
 
@@ -274,6 +300,12 @@ export function extrairUnidade(titulo: string): UnidadeExtraida | null {
   return { quantidadeBase: match.quantidade, unidade: match.unidade };
 }
 
+function formatarNumeroBr(valor: number): string {
+  const [inteiro, decimal] = valor.toFixed(2).split('.');
+  const inteiroFormatado = inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${inteiroFormatado},${decimal}`;
+}
+
 /**
  * Calcula o preço unitário (R$/kg, R$/L ou R$/un) quando o título informa uma
  * quantidade clara. Caso contrário retorna null (não exibe nada).
@@ -284,7 +316,7 @@ export function calcularPrecoUnidade(titulo: string, preco: number): PrecoUnidad
   if (!unidade || unidade.quantidadeBase <= 0) return null;
   const valor = Math.round((preco / unidade.quantidadeBase) * 100) / 100;
   if (!Number.isFinite(valor) || valor <= 0) return null;
-  const rotulo = `R$ ${valor.toFixed(2).replace('.', ',')}/${unidade.unidade}`;
+  const rotulo = `R$ ${formatarNumeroBr(valor)}/${unidade.unidade}`;
   return { valor, unidade: unidade.unidade, rotulo };
 }
 
