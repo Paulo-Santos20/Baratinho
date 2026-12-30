@@ -24,6 +24,7 @@ interface OfertaAdmin {
   cupomValidade?: string | null;
   cupomStatus?: string | null;
   cupomReportes?: { funcionou?: number; naoFuncionou?: number } | null;
+  expiraEm?: string | null;
   categoria?: string;
   ativa?: boolean;
   hot?: boolean;
@@ -259,6 +260,11 @@ export default function GerenciarOfertasAdmin() {
                             {oferta.cupomStatus ? ` · ${oferta.cupomStatus}` : ''}
                           </div>
                         )}
+                        {oferta.expiraEm && (
+                          <div className="mt-1 text-[10px] font-bold text-amber-600">
+                            Expira: {new Date(oferta.expiraEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                        )}
                       </td>
                       <td className="p-4 text-right whitespace-nowrap">
                         <button
@@ -383,6 +389,14 @@ export default function GerenciarOfertasAdmin() {
                   <option value="expirado">Expirado</option>
                   <option value="invalido">Inválido (reportado)</option>
                 </select>
+              </Field>
+              <Field label="Expira em (opcional)">
+                <input
+                  type="datetime-local"
+                  value={paraDatetimeLocal(editando.expiraEm)}
+                  onChange={(e) => setEditando({ ...editando, expiraEm: deDatetimeLocal(e.target.value) })}
+                  className="input-base"
+                />
               </Field>
               <Field label="Categoria">
                 <input

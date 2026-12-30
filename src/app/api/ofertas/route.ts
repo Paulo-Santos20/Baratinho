@@ -49,6 +49,7 @@ function serializeOffer(doc: FirebaseFirestore.QueryDocumentSnapshot | FirebaseF
     dataCriacao: serializeDate(data.dataCriacao),
     ultimaSincronizacao: serializeDate(data.ultimaSincronizacao),
     cupomValidade: serializeDate(data.cupomValidade),
+    expiraEm: serializeDate(data.expiraEm),
     precoHistorico: Array.isArray(data.precoHistorico)
       ? data.precoHistorico.map((h: any) => ({ preco: h.preco, data: serializeDate(h.data) }))
       : [],
@@ -108,6 +109,13 @@ export async function POST(request: Request) {
         : cupomFinal
           ? 'ativo'
           : undefined;
+    let expiraEm: Date | null = null;
+    if (data.expiraEm) {
+      expiraEm = toDateOrNull(data.expiraEm);
+      if (!expiraEm) {
+        return NextResponse.json({ error: 'Data de expiração inválida.' }, { status: 400 });
+      }
+    }
     const trust = avaliarTrust(
       {
         preco,
@@ -135,6 +143,7 @@ export async function POST(request: Request) {
       urlAfiliado: data.urlAfiliado.trim(),
       cupom: cupomFinal,
       cupomValidade,
+      expiraEm,
       ...(cupomFinal
         ? {
             cupomStatus: cupomStatusFinal || 'ativo',
@@ -235,6 +244,17 @@ export async function PATCH(request: Request) {
           return NextResponse.json({ error: 'Validade do cupom inválida.' }, { status: 400 });
         }
         update.cupomValidade = validade;
+      }
+    }
+    if (data.expiraEm !== undefined) {
+      if (data.expiraEm === null || data.expiraEm === '') {
+        update.expiraEm = null;
+      } else {
+        const expiraEm = toDateOrNull(data.expiraEm);
+        if (!expiraEm) {
+          return NextResponse.json({ error: 'Data de expiração inválida.' }, { status: 400 });
+        }
+        update.expiraEm = expiraEm;
       }
     }
 

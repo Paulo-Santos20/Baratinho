@@ -12,6 +12,7 @@ import { authFetch, FAVORITES_CHANGED_EVENT } from '@/lib/api-client';
 import { getWhatsappUrl } from '@/lib/site';
 import { COMMON_CATEGORIES, normalizeCategory } from '@/lib/categories';
 import { avaliarTrust } from '@/lib/price-trust';
+import { estaExpirada } from '@/lib/offer-validity';
 import type { OfertaSerializada } from '@/lib/offers-server';
 
 const HOME_CATEGORIES = COMMON_CATEGORIES.filter((cat) => cat !== 'Ofertas' && cat !== 'Geral');
@@ -92,10 +93,18 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
               dataCriacaoFormatada = new Date(data.dataCriacao).getTime();
             }
           }
+          const expiraEm = data.expiraEm
+            ? typeof data.expiraEm.toMillis === 'function'
+              ? data.expiraEm.toMillis()
+              : data.expiraEm._seconds
+                ? data.expiraEm._seconds * 1000
+                : Number(new Date(data.expiraEm).getTime()) || 0
+            : 0;
           const mapped = {
             id: doc.id,
             ...data,
             dataCriacao: dataCriacaoFormatada,
+            expiraEm,
             likesCount: typeof data.likesCount === 'number' ? data.likesCount : data.likes?.length || 0,
             precoHistorico: Array.isArray(data.precoHistorico)
               ? data.precoHistorico.map((h: any) => ({
@@ -172,7 +181,8 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   // Motor de curadoria
   useEffect(() => {
     if (activeFilter === 'salvos') {
-      setDisplayDeals(user ? savedDeals : []);
+      const agora = Date.now();
+      setDisplayDeals(user ? savedDeals.filter((deal: any) => deal.ativa !== false && !estaExpirada(deal, agora)) : []);
       return;
     }
 
@@ -182,8 +192,12 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
     }
 
     // Ofertas com dataCriacao futura estão agendadas (drip) e só entram quando chegar a hora.
+    // Ofertas com expiraEm já passado saem sozinhas assim que o relógio (tick de 30s) avança.
     const result = allDeals.filter(
-      (deal: any) => deal.ativa !== false && (Number(deal.dataCriacao) || 0) <= nowTick
+      (deal: any) =>
+        deal.ativa !== false &&
+        (Number(deal.dataCriacao) || 0) <= nowTick &&
+        !estaExpirada(deal, nowTick)
     );
     if (activeFilter === 'destaques') {
       result.sort((a, b) => {
@@ -216,7 +230,12 @@ export default function HomeFeed({ initialDeals }: { initialDeals: OfertaSeriali
   };
 
   const hoteis = [...allDeals]
-    .filter((d) => d.ativa !== false && (Number(d.dataCriacao) || 0) <= nowTick)
+    .filter(
+      (d) =>
+        d.ativa !== false &&
+        (Number(d.dataCriacao) || 0) <= nowTick &&
+        !estaExpirada(d, nowTick)
+    )
     .sort((a, b) => {
       const notaA = typeof a.nota === 'number' ? a.nota : 0;
       const notaB = typeof b.nota === 'number' ? b.nota : 0;

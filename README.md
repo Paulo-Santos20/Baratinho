@@ -104,6 +104,14 @@ O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure
 - Páginas: `/cupons` (busca por loja/cupom/produto, agrupamento por loja) e `/cupons/[loja]` (SEO, incluída no sitemap). No admin (`/admin/gerenciar`) é possível editar `cupomValidade` e `cupomStatus` e ver os votos.
 - Limpeza por retenção/expiração: cupons de ofertas inativas, agendadas (drip) ou expiradas não são exibidos.
 
+## Expiração de ofertas
+
+- `expiraEm` pode vir da fonte no sync (`SyncOfferInput.expiraEm`, datas inválidas, passadas ou com mais de 365 dias são ignoradas com aviso no log) ou ser definido no admin (`/admin/gerenciar`, campo "Expira em").
+- Regras puras em `src/lib/offer-validity.ts` (`expiraEmMs`, `estaExpirada`, `expiraEmBreve`, `badgeExpiracao`, `validarExpiracaoFonte`).
+- Ofertas expiradas somem de home, busca, categoria, cupons, sitemap e da página do produto (`getOfferBySlug`/`getOfferById` retornam `null` → 404). Na home o card some sozinho quando o tick de 30s passa do horário.
+- Cards e página do produto mostram o selo "Termina em …", em vermelho quando faltam menos de 48h.
+- O sync grava `expiraEm` e desativa ofertas vencidas com `ativa: false`, `desativadaEm` e `motivoDesativacao: 'expirada'` (as ausentes do sync continuam usando `motivoDesativacao: 'ausente'` após a retenção de 7 dias).
+
 ## Inspirações open source
 
 - [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`).

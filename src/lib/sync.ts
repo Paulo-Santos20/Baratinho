@@ -4,6 +4,7 @@ import { normalizeCategory } from './categories';
 import { buildUniqueSlug } from './slug';
 import { sanitizeHtml } from './sanitize';
 import { avaliarTrust, type OfertaTrustInput } from './price-trust';
+import { validarExpiracaoFonte } from './offer-validity';
 
 export type OfferSource = 'lomadee' | 'admitad' | 'awin' | 'mercadolivre' | 'shopee' | 'manual';
 
@@ -18,6 +19,8 @@ export interface SyncOfferInput {
   urlAfiliado: string;
   cupom?: string | null;
   cupomValidade?: Date | string | number | null;
+  /** Expiração explícita da oferta (fonte). Datas inválidas, passadas ou > 365 dias são ignoradas. */
+  expiraEm?: Date | string | number | null;
   categoria?: string | null;
   hot?: boolean;
 }
@@ -182,6 +185,7 @@ export async function syncOffers(
     descricao: string;
     cupom: string | null;
     cupomValidade: Date | null;
+    expiraEm: Date | null;
     precoAntigoInformado: number;
     hot?: boolean;
     publishAt?: Date;
@@ -219,6 +223,7 @@ export async function syncOffers(
       descricao: sanitizeHtml((raw.descricao || '').toString().slice(0, 5000)),
       cupom: raw.cupom ? String(raw.cupom).trim().slice(0, 60) : null,
       cupomValidade: toTimestampField(raw.cupomValidade),
+      expiraEm: validarExpiracaoFonte(raw.expiraEm, nowMs),
       precoAntigoInformado: toPrice(raw.precoAntigo),
       hot: raw.hot,
     });
@@ -258,6 +263,7 @@ export async function syncOffers(
       descricao,
       cupom,
       cupomValidade,
+      expiraEm,
       precoAntigoInformado,
       hot,
       publishAt,
@@ -304,6 +310,7 @@ export async function syncOffers(
           categoriaSlug: categoria.slug,
           cupom,
           cupomValidade,
+          expiraEm,
           ...(cupom
             ? {
                 cupomStatus: 'ativo',
@@ -382,6 +389,8 @@ export async function syncOffers(
       const cupomReportesFinal = cupomMudou
         ? { funcionou: 0, naoFuncionou: 0 }
         : existing.cupomReportes;
+      const expiraEmFinal = expiraEm ?? toTimestampField(existing.expiraEm);
+      const expiradaFinal = Boolean(expiraEmFinal && expiraEmFinal.getTime() <= nowMs);
       const dataCriacaoFinal = precoCaiu ? now : toTimestampField(existing.dataCriacao) || now;
       const cache = camposTrust(
         {
@@ -415,12 +424,21 @@ export async function syncOffers(
         categoriaSlug: categoria.slug,
         cupom: cupomFinal,
         cupomValidade: cupomValidadeFinal,
-        ativa: true,
+        expiraEm: expiraEmFinal,
+        ativa: !expiradaFinal,
         primeiraVistaEm,
         ultimaSincronizacao: now,
         origem: source,
         ...cache,
       };
+
+      if (expiradaFinal) {
+        updateData.desativadaEm = now;
+        updateData.motivoDesativacao = 'expirada';
+      } else if (existing.motivoDesativacao === 'expirada') {
+        updateData.desativadaEm = FieldValue.delete();
+        updateData.motivoDesativacao = FieldValue.delete();
+      }
 
       if (cupomMudou) {
         // Cupom novo da loja: zera votos antigos e volta a ficar ativo.
@@ -477,23 +495,30 @@ export async function syncOffers(
     })
   );
 
-  if (options.deactivateMissing && seenIds.size > 0) {
+  // Desativa ofertas expiradas (expiraEm <= agora) de qualquer fonte e, quando o sync
+  // pede deactivateMissing, também as ausentes há mais que a janela de retenção.
+  if (options.deactivateMissing) {
     try {
       const retentionMs = getOfferRetentionDays() * 24 * 60 * 60 * 1000;
       const snapshot = await collection.where('origem', '==', source).where('ativa', '==', true).get();
-      const nowMs = now.getTime();
-      const toDeactivate: FirebaseFirestore.DocumentReference[] = [];
+      const agoraMs = now.getTime();
+      const toDeactivate: { ref: FirebaseFirestore.DocumentReference; motivo: 'expirada' | 'ausente' }[] = [];
 
       snapshot.docs.forEach((doc) => {
-        if (seenIds.has(doc.id)) return;
         const data = doc.data() || {};
+        const expira = toTimestampField(data.expiraEm);
+        if (expira && expira.getTime() <= agoraMs) {
+          // Expiração vale mesmo para ofertas que ainda vieram na fonte.
+          toDeactivate.push({ ref: doc.ref, motivo: 'expirada' });
+          return;
+        }
+        if (seenIds.size === 0 || seenIds.has(doc.id)) return;
         const lastSeenMs = toMillis(data.ultimaSincronizacao) || toMillis(data.dataCriacao);
 
         // Mantém a oferta ativa por pelo menos 7 dias desde a última sincronização/criação.
         // Só desativa (remove da vitrine) quando passa da janela de retenção.
-        if (!lastSeenMs || nowMs - lastSeenMs > retentionMs) {
-          toDeactivate.push(doc.ref);
-          result.desativados++;
+        if (!lastSeenMs || agoraMs - lastSeenMs > retentionMs) {
+          toDeactivate.push({ ref: doc.ref, motivo: 'ausente' });
         } else {
           result.preservados++;
         }
@@ -501,8 +526,35 @@ export async function syncOffers(
 
       for (let i = 0; i < toDeactivate.length; i += 400) {
         const batch = db.batch();
+        for (const item of toDeactivate.slice(i, i + 400)) {
+          batch.update(item.ref, {
+            ativa: false,
+            desativadaEm: now,
+            motivoDesativacao: item.motivo,
+          });
+          result.desativados++;
+        }
+        await batch.commit();
+      }
+    } catch (error) {
+      console.error(`[sync:${source}] Erro ao desativar ofertas expiradas/ausentes:`, error);
+    }
+  } else {
+    // Fontes sem deactivateMissing ainda desativam ofertas expiradas explicitamente.
+    try {
+      const snapshot = await collection.where('origem', '==', source).where('ativa', '==', true).get();
+      const agoraMs = now.getTime();
+      const toDeactivate = snapshot.docs
+        .filter((doc) => {
+          const expira = toTimestampField((doc.data() || {}).expiraEm);
+          return Boolean(expira && expira.getTime() <= agoraMs);
+        })
+        .map((doc) => doc.ref);
+      for (let i = 0; i < toDeactivate.length; i += 400) {
+        const batch = db.batch();
         for (const ref of toDeactivate.slice(i, i + 400)) {
-          batch.update(ref, { ativa: false, desativadaEm: now });
+          batch.update(ref, { ativa: false, desativadaEm: now, motivoDesativacao: 'expirada' });
+          result.desativados++;
         }
         await batch.commit();
       }

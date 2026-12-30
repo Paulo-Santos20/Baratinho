@@ -2,12 +2,13 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { ShoppingBag, Heart, MessageCircle, X, UserCircle, Clock, Tag, ShieldCheck, TrendingDown, Star } from 'lucide-react';
+import { ShoppingBag, Heart, MessageCircle, X, UserCircle, Clock, Tag, ShieldCheck, TrendingDown, Star, Timer } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { authFetch, notifyFavoritesChanged } from '@/lib/api-client';
 import StoreLogo from '@/components/StoreLogo';
 import { avaliarTrust, type DescontoInfo, type NotaOferta } from '@/lib/price-trust';
 import { badgeValidade, cupomEstaValido, temCupom } from '@/lib/coupons';
+import { badgeExpiracao, expiraEmBreve, formatarExpiracao } from '@/lib/offer-validity';
 
 // ENGRENAGEM DE TEMPO
 const formatTimeAgo = (dateInput: any) => {
@@ -88,6 +89,9 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
   const motivoDesconto = desconto.motivos?.join(' ') || '';
   const cupomAtivo = temCupom(deal) && cupomEstaValido(deal);
   const cupomBadge = cupomAtivo ? badgeValidade(deal) : null;
+  const expiraBadge = badgeExpiracao(deal);
+  const expiraUrgente = expiraEmBreve(deal);
+  const expiraTitulo = formatarExpiracao(deal);
 
   const handleFavoriteClick = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -177,6 +181,18 @@ export default function DealCard({ deal, viewMode = 'grid' }: { deal: any; viewM
               </div>
             ) : null}
           </Link>
+
+          {expiraBadge && (
+            <div
+              title={expiraTitulo ? `Oferta válida até ${expiraTitulo}` : 'Tempo restante desta oferta'}
+              className={`absolute top-3 right-3 max-w-[calc(100%-1.5rem)] text-white font-black px-2 py-1 rounded-lg text-[10px] shadow-sm flex items-center gap-1 ${
+                expiraUrgente ? 'bg-red-600' : 'bg-amber-500'
+              }`}
+            >
+              <Timer size={11} strokeWidth={3} className="flex-shrink-0" />
+              <span className="truncate">{expiraBadge}</span>
+            </div>
+          )}
 
           <div className="absolute bottom-3 right-3 flex items-center gap-1">
             {deal.usuarioPostadorPhoto && (

@@ -10,10 +10,11 @@ import ShareButtons from '@/components/ShareButtons';
 import PriceChartLazy from '@/components/PriceChartLazy';
 import StoreLogo from '@/components/StoreLogo';
 import OfferScore from '@/components/OfferScore';
-import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw } from 'lucide-react';
+import { ChevronRight, ShoppingBag, TrendingDown, MessageCircle, Star, Info, Tag, Truck, ShieldCheck, FileText, Clock, RefreshCw, Timer } from 'lucide-react';
 import { getOfferBySlug, getRelatedOffers } from '@/lib/offers-server';
 import { avaliarTrust } from '@/lib/price-trust';
 import { cupomEstaValido, cupomValidadeMs, statusCupom } from '@/lib/coupons';
+import { badgeExpiracao, expiraEmBreve, formatarExpiracao } from '@/lib/offer-validity';
 import { sanitizeHtml, stripHtml } from '@/lib/sanitize';
 import { formatBRL, getSiteUrl, SITE_NAME } from '@/lib/site';
 import { normalizeCategory } from '@/lib/categories';
@@ -93,7 +94,7 @@ export default async function ProductPage({ params }: PageProps) {
     console.error('Erro ao buscar oferta:', error);
   }
 
-  if (!deal || deal.ativa === false) {
+  if (!deal || deal.ativa === false || deal.expirada) {
     notFound();
   }
 
@@ -114,6 +115,10 @@ export default async function ProductPage({ params }: PageProps) {
   const cupomStatusEfetivo = statusCupom(deal);
   const cupomValido = cupomEstaValido(deal);
   const cupomValidade = cupomValidadeMs(deal) || null;
+
+  const expiraBadge = badgeExpiracao(deal);
+  const expiraUrgente = expiraEmBreve(deal);
+  const expiraTexto = formatarExpiracao(deal);
 
   const precoFormatadoCompleto = formatBRL(preco);
   const tempoAtras = formatRelativeTime(deal.dataCriacao);
@@ -247,6 +252,20 @@ export default async function ProductPage({ params }: PageProps) {
                     ) : badgeConferido ? (
                       <p className="text-emerald-600 text-sm font-bold mt-2">{desconto.resumo}</p>
                     ) : null}
+                    {expiraBadge && (
+                      <div
+                        title={expiraTexto ? `Oferta válida até ${expiraTexto}` : 'Tempo restante desta oferta'}
+                        className={`inline-flex items-center gap-1.5 mt-3 px-3 py-1.5 rounded-xl text-xs font-black border ${
+                          expiraUrgente
+                            ? 'bg-red-50 text-red-600 border-red-100'
+                            : 'bg-amber-50 text-amber-700 border-amber-100'
+                        }`}
+                      >
+                        <Timer size={14} strokeWidth={3} />
+                        {expiraBadge}
+                        {expiraTexto && <span className="font-bold opacity-80">· até {expiraTexto}</span>}
+                      </div>
+                    )}
                   </div>
 
                   {deal.cupom && (

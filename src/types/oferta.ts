@@ -44,4 +44,8 @@ export interface Oferta {
   cupomValidade?: unknown;
   cupomStatus?: string;
   cupomReportes?: { funcionou?: number; naoFuncionou?: number } | null;
+  /** Expiração explícita da oferta (fonte ou admin). */
+  expiraEm?: unknown;
+  /** Calculado na serialização: já passou de expiraEm. */
+  expirada?: boolean;
 }

@@ -3,6 +3,7 @@ import { getSiteUrl } from '@/lib/site';
 import { isFirebaseAdminConfigured, getAdminDb } from '@/lib/firebase-admin';
 import { normalizeCategory } from '@/lib/categories';
 import { cupomEstaValido, slugLoja } from '@/lib/coupons';
+import { estaExpirada } from '@/lib/offer-validity';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 3600;
@@ -35,6 +36,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     snapshot.docs.forEach((doc) => {
       const data = doc.data();
       if (data.ativa === false) return;
+      if (estaExpirada(data as any, agora)) return;
       if (data.slug) {
         offers.push({
           url: `${base}/p/${data.slug}`,

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { serializeOffer, getRecentOffers, type OfertaSerializada } from '@/lib/offers-server';
 import { normalizeCategory, categoryNameFromSlug } from '@/lib/categories';
+import { estaExpirada } from '@/lib/offer-validity';
 import { slugify } from '@/lib/slug';
 import Navbar from '@/components/Navbar';
 import DealCard from '@/components/DealCard';
@@ -46,7 +47,7 @@ async function getDealsByCategory(slug: string): Promise<OfertaSerializada[]> {
 
   const nowMs = Date.now();
   return deals
-    .filter((deal) => deal.ativa !== false && deal.dataCriacao <= nowMs)
+    .filter((deal) => deal.ativa !== false && deal.dataCriacao <= nowMs && !estaExpirada(deal, nowMs))
     .sort((a, b) => b.dataCriacao - a.dataCriacao);
 }
 
