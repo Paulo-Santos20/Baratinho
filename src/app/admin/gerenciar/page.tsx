@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { Loader2, Trash2, ArrowLeft, ShieldCheck, ExternalLink, Pencil, Search, X, Save, PlusCircle } from 'lucide-react';
+import { Loader2, Trash2, ArrowLeft, ShieldCheck, ExternalLink, Pencil, Search, X, Save, PlusCircle, Activity } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { authFetch } from '@/lib/api-client';
@@ -148,6 +148,12 @@ export default function GerenciarOfertasAdmin() {
             <ArrowLeft size={20} /> Voltar para Criação
           </Link>
           <div className="flex items-center gap-3">
+            <Link
+              href="/admin/saude"
+              className="text-slate-200 hover:text-white flex items-center gap-2 font-bold text-sm bg-white/10 px-3 py-2 rounded-xl transition-colors"
+            >
+              <Activity size={18} /> Saúde do Sync
+            </Link>
             <Link
               href="/admin/nova"
               className="text-slate-200 hover:text-white flex items-center gap-2 font-bold text-sm bg-white/10 px-3 py-2 rounded-xl transition-colors"

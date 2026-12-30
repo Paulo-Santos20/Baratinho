@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { Search, Loader2, Save, Image as ImageIcon, Link as LinkIcon, Tag, AlertCircle, CheckCircle2, ArrowLeft, ShieldCheck, LayoutDashboard } from 'lucide-react';
+import { Search, Loader2, Save, Image as ImageIcon, Link as LinkIcon, Tag, AlertCircle, CheckCircle2, ArrowLeft, ShieldCheck, LayoutDashboard, Activity } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { authFetch } from '@/lib/api-client';
@@ -132,6 +132,12 @@ export default function NovaOfertaAdmin() {
             <ArrowLeft size={20} /> Voltar para o Site
           </Link>
           <div className="flex items-center gap-3">
+            <Link
+              href="/admin/saude"
+              className="text-slate-200 hover:text-white flex items-center gap-2 font-bold text-sm bg-white/10 px-3 py-2 rounded-xl transition-colors"
+            >
+              <Activity size={18} /> Saúde do Sync
+            </Link>
             <Link
               href="/admin/gerenciar"
               className="text-slate-200 hover:text-white flex items-center gap-2 font-bold text-sm bg-white/10 px-3 py-2 rounded-xl transition-colors"

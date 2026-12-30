@@ -1,22 +1,34 @@
 import { NextResponse } from 'next/server';
 import { XMLParser } from 'fast-xml-parser';
-import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
+import { isAuthorizedSyncRequest, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { syncOffers, type SyncOfferInput } from '@/lib/sync';
 import { processarAlertas } from '@/lib/alerts';
+import { ehStatusBloqueio, registrarExecucao, verificarGate } from '@/lib/sync-status';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
-  if (!isAuthorizedCron(request)) return unauthorizedCronResponse();
+  if (!(await isAuthorizedSyncRequest(request))) return unauthorizedCronResponse();
 
+  const force = new URL(request.url).searchParams.get('force') === '1';
+  const gate = await verificarGate('admitad', { force });
+  if (!gate.permitido) {
+    return NextResponse.json({
+      ignorado: true,
+      motivo: gate.motivo,
+      bloqueadoAte: gate.bloqueadoAte,
+      proximaTentativaEm: gate.proximaTentativaEm,
+    });
+  }
+
+  const inicio = Date.now();
   try {
     const ADMITAD_FEED_URL = process.env.ADMITAD_FEED_URL;
     if (!ADMITAD_FEED_URL) {
-      return NextResponse.json(
-        { error: 'Falta configurar a variável ADMITAD_FEED_URL nas variáveis de ambiente.' },
-        { status: 500 }
-      );
+      const mensagem = 'Falta configurar a variável ADMITAD_FEED_URL nas variáveis de ambiente.';
+      await registrarExecucao('admitad', { ok: false, duracaoMs: Date.now() - inicio, erro: mensagem });
+      return NextResponse.json({ error: mensagem }, { status: 500 });
     }
 
     const cleanUrl = ADMITAD_FEED_URL.trim().replace(/['"]/g, '');
@@ -25,21 +37,32 @@ export async function GET(request: Request) {
     if (!response.ok) {
       const errorText = await response.text();
       if (errorText.toLowerCase().includes('no products') || errorText.toLowerCase().includes('empty')) {
+        await registrarExecucao('admitad', {
+          ok: true,
+          duracaoMs: Date.now() - inicio,
+          resultado: 'feed respondeu sem produtos disponíveis',
+        });
         return NextResponse.json({
           status: '⚠️ ADMITAD AVISOU: Seu link está certo, mas não há produtos disponíveis.',
           novosProdutos: 0,
         });
       }
       console.error('🔥 MOTIVO REAL DA ADMITAD:', errorText);
-      return NextResponse.json(
-        { error: `A API da Admitad recusou a conexão. Status: ${response.status}` },
-        { status: 502 }
-      );
+      const erro = `A API da Admitad recusou a conexão. Status: ${response.status}`;
+      await registrarExecucao('admitad', {
+        ok: false,
+        duracaoMs: Date.now() - inicio,
+        erro,
+        bloqueado: ehStatusBloqueio(response.status),
+      });
+      return NextResponse.json({ error: erro }, { status: 502 });
     }
 
     const xmlText = await response.text();
     if (!xmlText || xmlText.trim() === '') {
-      return NextResponse.json({ message: 'O feed da Admitad retornou um arquivo vazio.' });
+      const mensagem = 'O feed da Admitad retornou um arquivo vazio.';
+      await registrarExecucao('admitad', { ok: false, duracaoMs: Date.now() - inicio, erro: mensagem });
+      return NextResponse.json({ message: mensagem });
     }
 
     const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
@@ -57,6 +80,8 @@ export async function GET(request: Request) {
     }
 
     if (offers.length === 0) {
+      const mensagem = 'Feed recebido, mas a lista de ofertas (<offer>) está vazia.';
+      await registrarExecucao('admitad', { ok: false, duracaoMs: Date.now() - inicio, erro: mensagem });
       return NextResponse.json({
         status: '⚠️ Feed recebido, mas a lista de ofertas (<offer>) está vazia.',
         novosProdutos: 0,
@@ -82,6 +107,12 @@ export async function GET(request: Request) {
     const result = await syncOffers('admitad', items, { deactivateMissing: true });
     const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
+    await registrarExecucao('admitad', {
+      ok: true,
+      duracaoMs: Date.now() - inicio,
+      resultado: `ofertas=${items.length} novos=${result.novos} atualizados=${result.atualizados} iguais=${result.iguais} erros=${result.erros}`,
+    });
+
     return NextResponse.json({
       status: '✅ ADMITAD (XML): Feed REAL sincronizado com sucesso!',
       novosProdutos: result.novos,
@@ -97,6 +128,12 @@ export async function GET(request: Request) {
     });
   } catch (error: any) {
     console.error('🔥 ERRO NA API DA ADMITAD (XML):', error);
+    await registrarExecucao('admitad', {
+      ok: false,
+      duracaoMs: Date.now() - inicio,
+      erro: error?.message || 'Falha na sincronização da Admitad',
+      bloqueado: ehStatusBloqueio(typeof error?.status === 'number' ? error.status : null),
+    });
     return NextResponse.json({ error: 'Falha na sincronização da Admitad' }, { status: 500 });
   }
 }

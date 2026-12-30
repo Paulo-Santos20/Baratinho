@@ -1,13 +1,27 @@
 import { NextResponse } from 'next/server';
-import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
+import { isAuthorizedSyncRequest, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { getOfferDripWindowMs, syncOffers, type SyncOfferInput } from '@/lib/sync';
 import { processarAlertas } from '@/lib/alerts';
 import { mapAwinCategory } from '@/lib/categories';
+import { ehStatusBloqueio, registrarExecucao, verificarGate } from '@/lib/sync-status';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const AWIN_API = 'https://api.awin.com';
+
+type ResultadoRotaAwin = {
+  response: NextResponse;
+  ok: boolean;
+  erro?: string | null;
+  bloqueado?: boolean;
+  resultado?: string | null;
+};
+
+function statusDoErro(error: unknown): number | null {
+  const status = (error as any)?.status;
+  return typeof status === 'number' ? status : null;
+}
 
 interface AwinAccount {
   accountId: number;
@@ -88,7 +102,11 @@ async function awinGet<T>(token: string, path: string, attempt = 0): Promise<T> 
       return awinGet<T>(token, path, attempt + 1);
     }
     const detail = (await response.text()).slice(0, 300);
-    throw new Error(`Awin ${path} respondeu ${response.status}: ${detail}`);
+    const error = new Error(`Awin ${path} respondeu ${response.status}: ${detail}`) as Error & {
+      status?: number;
+    };
+    error.status = response.status;
+    throw error;
   }
   return (await response.json()) as T;
 }
@@ -190,7 +208,7 @@ function toSyncInput(
   };
 }
 
-async function syncFromAwinApi(token: string) {
+async function syncFromAwinApi(token: string): Promise<ResultadoRotaAwin> {
   const publisherId = await resolvePublisherId(token);
   const locale = process.env.AWIN_LOCALE?.trim() || 'pt_BR';
   const maxProducts = Math.min(
@@ -215,13 +233,16 @@ async function syncFromAwinApi(token: string) {
   }
 
   if (joined.size === 0) {
-    return NextResponse.json(
-      { error: 'Nenhum programa ativo encontrado na conta Awin.' },
-      { status: 404 }
-    );
+    const erro = 'Nenhum programa ativo encontrado na conta Awin.';
+    return {
+      response: NextResponse.json({ error: erro }, { status: 404 }),
+      ok: false,
+      erro,
+    };
   }
 
   const falhas: string[] = [];
+  let bloqueioParcial = false;
   const itemsByAdvertiser = new Map<string, SyncOfferInput[]>();
   const advertiserEntries = Array.from(joined.entries());
 
@@ -246,6 +267,7 @@ async function syncFromAwinApi(token: string) {
           if (items.length > 0) itemsByAdvertiser.set(advertiserId, items);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
+          if (ehStatusBloqueio(statusDoErro(error))) bloqueioParcial = true;
           console.error(`[sync:awin] Erro no anunciante ${advertiserId}:`, message);
           falhas.push(`${advertiserId}: ${message}`);
         }
@@ -266,13 +288,20 @@ async function syncFromAwinApi(token: string) {
   }
 
   if (allItems.length === 0) {
-    return NextResponse.json({
-      status: 'Nenhum produto elegível encontrado na API da Awin.',
-      publisherId,
-      locale,
-      anunciantesConsultados: joined.size,
-      falhas,
-    });
+    const erro = 'Nenhum produto elegível encontrado na API da Awin.';
+    return {
+      response: NextResponse.json({
+        status: erro,
+        publisherId,
+        locale,
+        anunciantesConsultados: joined.size,
+        falhas,
+      }),
+      ok: false,
+      erro: falhas.length > 0 ? `${erro} (${falhas.length} anunciante(s) com falha)` : erro,
+      bloqueado: bloqueioParcial,
+      resultado: `anunciantes=${joined.size} falhas=${falhas.length}`,
+    };
   }
 
   // Rotaciona o catálogo diariamente para que novos produtos entrem na base aos poucos,
@@ -288,32 +317,36 @@ async function syncFromAwinApi(token: string) {
   const result = await syncOffers('awin', items, { deactivateMissing: true });
   const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
-  return NextResponse.json({
-    status: '✅ AWIN: ofertas sincronizadas via API oficial!',
-    publisherId,
-    locale,
-    anunciantesAtivos: joined.size,
-    anunciantesComProdutos: itemsByAdvertiser.size,
-    paginasPorAnunciante: pagesPerAdvertiser,
-    produtosElegiveis: allItems.length,
-    produtosProcessados: items.length,
-    rotacaoInicio: start,
-    novosProdutos: result.novos,
-    novasPublicadasAgora: result.novos - result.agendadas,
-    novasAgendadas: result.agendadas,
-    janelaPublicacaoHoras: Math.round((getOfferDripWindowMs() / 3_600_000) * 10) / 10,
-    atualizados: result.atualizados,
-    semAlteracao: result.iguais,
-    ignorados: result.ignorados,
-    desativados: result.desativados,
-    preservadosNaJanela: result.preservados,
-    erros: result.erros,
-    falhas,
-    alertasNotificados: alertas?.notificados ?? 0,
-  });
+  return {
+    response: NextResponse.json({
+      status: '✅ AWIN: ofertas sincronizadas via API oficial!',
+      publisherId,
+      locale,
+      anunciantesAtivos: joined.size,
+      anunciantesComProdutos: itemsByAdvertiser.size,
+      paginasPorAnunciante: pagesPerAdvertiser,
+      produtosElegiveis: allItems.length,
+      produtosProcessados: items.length,
+      rotacaoInicio: start,
+      novosProdutos: result.novos,
+      novasPublicadasAgora: result.novos - result.agendadas,
+      novasAgendadas: result.agendadas,
+      janelaPublicacaoHoras: Math.round((getOfferDripWindowMs() / 3_600_000) * 10) / 10,
+      atualizados: result.atualizados,
+      semAlteracao: result.iguais,
+      ignorados: result.ignorados,
+      desativados: result.desativados,
+      preservadosNaJanela: result.preservados,
+      erros: result.erros,
+      falhas,
+      alertasNotificados: alertas?.notificados ?? 0,
+    }),
+    ok: true,
+    resultado: `produtos=${items.length} novos=${result.novos} atualizados=${result.atualizados} erros=${result.erros} falhasAnunciantes=${falhas.length}`,
+  };
 }
 
-async function syncFromFeedUrl(feedUrl: string) {
+async function syncFromFeedUrl(feedUrl: string): Promise<ResultadoRotaAwin> {
   const cleanUrl = feedUrl.trim().replace(/['"]/g, '');
   const response = await fetch(cleanUrl, {
     headers: { Accept: 'application/json' },
@@ -324,16 +357,24 @@ async function syncFromFeedUrl(feedUrl: string) {
   if (!response.ok) {
     const errorText = await response.text();
     if (errorText.toLowerCase().includes('no products found')) {
-      return NextResponse.json({
-        status: '⚠️ AWIN AVISOU: Seu link está certo, mas não há produtos disponíveis neste momento.',
-        novosProdutos: 0,
-      });
+      return {
+        response: NextResponse.json({
+          status: '⚠️ AWIN AVISOU: Seu link está certo, mas não há produtos disponíveis neste momento.',
+          novosProdutos: 0,
+        }),
+        ok: false,
+        erro: 'Feed Awin sem produtos disponíveis no momento.',
+        bloqueado: ehStatusBloqueio(response.status),
+      };
     }
     console.error('🔥 MOTIVO REAL DA AWIN:', errorText);
-    return NextResponse.json(
-      { error: `A API da Awin recusou a conexão. Status: ${response.status}` },
-      { status: 502 }
-    );
+    const erro = `A API da Awin recusou a conexão. Status: ${response.status}`;
+    return {
+      response: NextResponse.json({ error: erro }, { status: 502 }),
+      ok: false,
+      erro,
+      bloqueado: ehStatusBloqueio(response.status),
+    };
   }
 
   const jsonResponse = (await response.json()) as { data?: unknown[] } | unknown[];
@@ -344,7 +385,12 @@ async function syncFromFeedUrl(feedUrl: string) {
       : [];
 
   if (!Array.isArray(productsList) || productsList.length === 0) {
-    return NextResponse.json({ message: 'O feed da Awin está vazio ou não retornou produtos.' });
+    const erro = 'O feed da Awin está vazio ou não retornou produtos.';
+    return {
+      response: NextResponse.json({ message: erro }),
+      ok: false,
+      erro,
+    };
   }
 
   const items: SyncOfferInput[] = productsList
@@ -370,45 +416,70 @@ async function syncFromFeedUrl(feedUrl: string) {
   const result = await syncOffers('awin', items, { deactivateMissing: true });
   const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
-  return NextResponse.json({
-    status: '✅ AWIN: Feed REAL sincronizado com sucesso!',
-    novosProdutos: result.novos,
-    novasPublicadasAgora: result.novos - result.agendadas,
-    novasAgendadas: result.agendadas,
-    janelaPublicacaoHoras: Math.round((getOfferDripWindowMs() / 3_600_000) * 10) / 10,
-    atualizados: result.atualizados,
-    semAlteracao: result.iguais,
-    ignorados: result.ignorados,
-    desativados: result.desativados,
-    preservadosNaJanela: result.preservados,
-    erros: result.erros,
-    alertasNotificados: alertas?.notificados ?? 0,
-  });
+  return {
+    response: NextResponse.json({
+      status: '✅ AWIN: Feed REAL sincronizado com sucesso!',
+      novosProdutos: result.novos,
+      novasPublicadasAgora: result.novos - result.agendadas,
+      novasAgendadas: result.agendadas,
+      janelaPublicacaoHoras: Math.round((getOfferDripWindowMs() / 3_600_000) * 10) / 10,
+      atualizados: result.atualizados,
+      semAlteracao: result.iguais,
+      ignorados: result.ignorados,
+      desativados: result.desativados,
+      preservadosNaJanela: result.preservados,
+      erros: result.erros,
+      alertasNotificados: alertas?.notificados ?? 0,
+    }),
+    ok: true,
+    resultado: `feed produtos=${items.length} novos=${result.novos} atualizados=${result.atualizados} erros=${result.erros}`,
+  };
 }
 
 export async function GET(request: Request) {
-  if (!isAuthorizedCron(request)) return unauthorizedCronResponse();
+  if (!(await isAuthorizedSyncRequest(request))) return unauthorizedCronResponse();
 
+  const force = new URL(request.url).searchParams.get('force') === '1';
+  const gate = await verificarGate('awin', { force });
+  if (!gate.permitido) {
+    return NextResponse.json({
+      ignorado: true,
+      motivo: gate.motivo,
+      bloqueadoAte: gate.bloqueadoAte,
+      proximaTentativaEm: gate.proximaTentativaEm,
+    });
+  }
+
+  const inicio = Date.now();
   const token = (process.env.AWIN_API_TOKEN || process.env.AWIN_ACCESS_TOKEN || '').trim();
   const feedUrl = (process.env.AWIN_FEED_URL || '').trim();
 
   if (!token && !feedUrl) {
-    return NextResponse.json(
-      {
-        error:
-          'Integração Awin não configurada. Defina AWIN_API_TOKEN (Personal Access Token) e, opcionalmente, AWIN_PUBLISHER_ID.',
-      },
-      { status: 500 }
-    );
+    const erro =
+      'Integração Awin não configurada. Defina AWIN_API_TOKEN (Personal Access Token) e, opcionalmente, AWIN_PUBLISHER_ID.';
+    await registrarExecucao('awin', { ok: false, duracaoMs: Date.now() - inicio, erro });
+    return NextResponse.json({ error: erro }, { status: 500 });
   }
 
   try {
-    return token ? await syncFromAwinApi(token) : await syncFromFeedUrl(feedUrl);
+    const resultado = token ? await syncFromAwinApi(token) : await syncFromFeedUrl(feedUrl);
+    await registrarExecucao('awin', {
+      ok: resultado.ok,
+      duracaoMs: Date.now() - inicio,
+      erro: resultado.erro,
+      bloqueado: resultado.bloqueado,
+      resultado: resultado.resultado,
+    });
+    return resultado.response;
   } catch (error: any) {
     console.error('🔥 ERRO NA API DA AWIN:', error);
-    return NextResponse.json(
-      { error: error?.message || 'Falha na sincronização da Awin' },
-      { status: 500 }
-    );
+    const erro = error?.message || 'Falha na sincronização da Awin';
+    await registrarExecucao('awin', {
+      ok: false,
+      duracaoMs: Date.now() - inicio,
+      erro,
+      bloqueado: ehStatusBloqueio(statusDoErro(error)),
+    });
+    return NextResponse.json({ error: erro }, { status: 500 });
   }
 }

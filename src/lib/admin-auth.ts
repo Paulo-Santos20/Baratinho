@@ -64,3 +64,13 @@ export function isAuthorizedCron(request: Request): boolean {
 export function unauthorizedCronResponse() {
   return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
 }
+
+/**
+ * Autoriza rotas de sync: cron (CRON_SECRET) ou admin autenticado via Firebase.
+ * O painel usa o ID token do admin para forçar uma sincronização.
+ */
+export async function isAuthorizedSyncRequest(request: Request): Promise<boolean> {
+  if (isAuthorizedCron(request)) return true;
+  const user = await verifyUser(request);
+  return Boolean(user && isAdminEmail(user.email));
+}

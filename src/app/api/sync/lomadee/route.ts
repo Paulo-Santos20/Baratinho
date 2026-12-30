@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
+import { isAuthorizedSyncRequest, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { syncOffers, type SyncOfferInput } from '@/lib/sync';
 import { processarAlertas } from '@/lib/alerts';
+import { ehStatusBloqueio, registrarExecucao, verificarGate } from '@/lib/sync-status';
 
 export const dynamic = 'force-dynamic';
 export const fetchCache = 'force-no-store';
@@ -9,12 +10,26 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
-  if (!isAuthorizedCron(request)) return unauthorizedCronResponse();
+  if (!(await isAuthorizedSyncRequest(request))) return unauthorizedCronResponse();
 
+  const force = new URL(request.url).searchParams.get('force') === '1';
+  const gate = await verificarGate('lomadee', { force });
+  if (!gate.permitido) {
+    return NextResponse.json({
+      ignorado: true,
+      motivo: gate.motivo,
+      bloqueadoAte: gate.bloqueadoAte,
+      proximaTentativaEm: gate.proximaTentativaEm,
+    });
+  }
+
+  const inicio = Date.now();
   try {
     const LOMADEE_TOKEN = process.env.LOMADEE_TOKEN;
     if (!LOMADEE_TOKEN) {
-      return NextResponse.json({ error: 'Falta o LOMADEE_TOKEN nas variáveis de ambiente.' }, { status: 500 });
+      const mensagem = 'Falta o LOMADEE_TOKEN nas variáveis de ambiente.';
+      await registrarExecucao('lomadee', { ok: false, duracaoMs: Date.now() - inicio, erro: mensagem });
+      return NextResponse.json({ error: mensagem }, { status: 500 });
     }
 
     const res = await fetch('https://api-beta.lomadee.com.br/affiliate/products?limit=50', {
@@ -23,7 +38,15 @@ export async function GET(request: Request) {
     });
 
     if (!res.ok) {
-      console.error(`❌ Erro na API da Lomadee: Status ${res.status}`);
+      const bloqueado = ehStatusBloqueio(res.status);
+      const mensagem = `Erro de comunicação com a Lomadee (status ${res.status})`;
+      console.error(`❌ ${mensagem}`);
+      await registrarExecucao('lomadee', {
+        ok: false,
+        duracaoMs: Date.now() - inicio,
+        erro: mensagem,
+        bloqueado,
+      });
       return NextResponse.json({ error: 'Erro de comunicação com a Lomadee', status: res.status }, { status: 500 });
     }
 
@@ -31,7 +54,9 @@ export async function GET(request: Request) {
     const products: any[] = json.data || json.products || json.items || (Array.isArray(json) ? json : []);
 
     if (!Array.isArray(products) || products.length === 0) {
-      return NextResponse.json({ message: 'A API da Lomadee não retornou produtos válidos agora.' });
+      const mensagem = 'A API da Lomadee não retornou produtos válidos agora.';
+      await registrarExecucao('lomadee', { ok: false, duracaoMs: Date.now() - inicio, erro: mensagem });
+      return NextResponse.json({ message: mensagem });
     }
 
     const items: SyncOfferInput[] = [];
@@ -76,6 +101,12 @@ export async function GET(request: Request) {
     const result = await syncOffers('lomadee', items);
     const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
+    await registrarExecucao('lomadee', {
+      ok: true,
+      duracaoMs: Date.now() - inicio,
+      resultado: `processados=${products.length} novos=${result.novos} atualizados=${result.atualizados} iguais=${result.iguais} erros=${result.erros}`,
+    });
+
     return NextResponse.json({
       status: '✅ ARRASTÃO CONCLUÍDO!',
       novosProdutos: result.novos,
@@ -90,6 +121,12 @@ export async function GET(request: Request) {
     });
   } catch (error: any) {
     console.error('🔥 ERRO FATAL NA API DA LOMADEE:', error);
+    await registrarExecucao('lomadee', {
+      ok: false,
+      duracaoMs: Date.now() - inicio,
+      erro: error?.message || 'Falha na sincronização',
+      bloqueado: ehStatusBloqueio(typeof error?.status === 'number' ? error.status : null),
+    });
     return NextResponse.json({ error: 'Falha na sincronização' }, { status: 500 });
   }
 }

@@ -1,16 +1,29 @@
 import { NextResponse } from 'next/server';
-import { isAuthorizedCron, unauthorizedCronResponse } from '@/lib/admin-auth';
+import { isAuthorizedSyncRequest, unauthorizedCronResponse } from '@/lib/admin-auth';
 import { syncOffers, type SyncOfferInput } from '@/lib/sync';
 import { processarAlertas } from '@/lib/alerts';
+import { ehStatusBloqueio, registrarExecucao, verificarGate } from '@/lib/sync-status';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
-  if (!isAuthorizedCron(request)) return unauthorizedCronResponse();
+  if (!(await isAuthorizedSyncRequest(request))) return unauthorizedCronResponse();
 
+  const url = new URL(request.url);
+  const force = url.searchParams.get('force') === '1';
+  const gate = await verificarGate('mercadolivre', { force });
+  if (!gate.permitido) {
+    return NextResponse.json({
+      ignorado: true,
+      motivo: gate.motivo,
+      bloqueadoAte: gate.bloqueadoAte,
+      proximaTentativaEm: gate.proximaTentativaEm,
+    });
+  }
+
+  const inicio = Date.now();
   try {
-    const url = new URL(request.url);
     const termsEnv = process.env.MERCADOLIVRE_SEARCH_TERMS || 'smartphone';
     const term = (url.searchParams.get('q') || termsEnv.split(',')[0] || 'smartphone').trim().slice(0, 60);
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 10, 1), 50);
@@ -24,14 +37,23 @@ export async function GET(request: Request) {
     });
 
     if (!response.ok) {
-      return NextResponse.json(
-        { error: `Mercado Livre respondeu com status ${response.status}.` },
-        { status: 502 }
-      );
+      const erro = `Mercado Livre respondeu com status ${response.status}.`;
+      await registrarExecucao('mercadolivre', {
+        ok: false,
+        duracaoMs: Date.now() - inicio,
+        erro,
+        bloqueado: ehStatusBloqueio(response.status),
+      });
+      return NextResponse.json({ error: erro }, { status: 502 });
     }
 
     const data = await response.json();
     if (!Array.isArray(data.results) || data.results.length === 0) {
+      await registrarExecucao('mercadolivre', {
+        ok: true,
+        duracaoMs: Date.now() - inicio,
+        resultado: `0 resultados para "${term}"`,
+      });
       return NextResponse.json({ message: 'Sem produtos no Mercado Livre para este termo.' }, { status: 200 });
     }
 
@@ -67,6 +89,12 @@ export async function GET(request: Request) {
     const result = await syncOffers('mercadolivre', items);
     const alertas = await processarAlertas(result.mudancas).catch(() => null);
 
+    await registrarExecucao('mercadolivre', {
+      ok: true,
+      duracaoMs: Date.now() - inicio,
+      resultado: `termo=${term} ofertas=${items.length} novos=${result.novos} atualizados=${result.atualizados} erros=${result.erros}`,
+    });
+
     return NextResponse.json({
       status: '✅ MERCADO LIVRE: Sincronização concluída com sucesso!',
       termo: term,
@@ -81,6 +109,12 @@ export async function GET(request: Request) {
     });
   } catch (error: any) {
     console.error('🔥 ERRO NA API DO MERCADO LIVRE:', error);
+    await registrarExecucao('mercadolivre', {
+      ok: false,
+      duracaoMs: Date.now() - inicio,
+      erro: error?.message || 'Falha na sincronização',
+      bloqueado: ehStatusBloqueio(typeof error?.status === 'number' ? error.status : null),
+    });
     return NextResponse.json({ error: 'Falha na sincronização' }, { status: 500 });
   }
 }

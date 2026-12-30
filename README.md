@@ -64,7 +64,8 @@ npm run dev
 ## Segurança
 
 - Escritas no Firestore (ofertas, favoritos, comentários) passam por API Routes com verificação de ID token
-- Rotas de sincronização exigem `Authorization: Bearer $CRON_SECRET` (ou `x-cron-secret`)
+- Rotas de sincronização exigem `Authorization: Bearer $CRON_SECRET` (ou `x-cron-secret`) ou um admin autenticado (`isAuthorizedSyncRequest`)
+- `/api/admin/sync-status` exige admin; `/api/health` é público e não expõe segredos
 - Scraper protegido por admin + validação de URL (bloqueia IPs privados, redirecionamentos e portas não padrão)
 - HTML de feeds sanitizado antes de salvar e ao renderizar
 - Preços antigos e histórico de preços só são exibidos com dados reais
@@ -87,6 +88,16 @@ A rota consulta apenas programas ativos (`relationship=joined`), percorre vária
 ## Crons
 
 O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure `CRON_SECRET` na Vercel para proteger as rotas `/api/sync/*`. As demais integrações podem ser chamadas manualmente (com o mesmo segredo) ou adicionadas ao `vercel.json`.
+
+## Saúde do sync, backoff e observabilidade
+
+- `src/lib/sync-status.ts` mantém `syncStatus/{source}` com `ultimaExecucao`, `ultimoSucesso`, `ultimaFalha`, `falhasConsecutivas`, `bloqueado`, `bloqueadoAte`, `ultimoErro`, `duracaoMs` e `ultimosResultados` (últimos 10).
+- Backoff exponencial: bloqueio/429/403 → 1h, 2h, 4h, 8h, 12h; falha genérica → 15min, 30min, 1h, 2h, 4h. Sucesso zera `falhasConsecutivas` e `bloqueadoAte`.
+- No início de cada rota de sync (`awin`, `lomadee`, `admitad`, `mercadolivre`), `verificarGate` retorna `200 { ignorado: true, motivo, bloqueadoAte, proximaTentativaEm }` enquanto bloqueada, sem chamar a API externa. `?force=1` (admin ou cron) ignora o gate.
+- Frescor (para cron diário): `ok` até `SYNC_STALE_HOURS` (padrão 26h), `atrasado` até `SYNC_SEVERE_HOURS` (padrão 36h), `critico` depois; fonte sem sucesso = `sem_execucao`.
+- `GET /api/health` é público e retorna `{ ok, agora, commit, fontes, ofertas }` (contagens de publicadas/agendadas/total via `count()`).
+- `GET /api/admin/sync-status` (admin) alimenta `/admin/saude`, com cards por fonte, contadores, último erro e botão **Sincronizar agora** (chama `/api/sync/{source}?force=1` com o token do admin). Links para `/admin/saude` estão em `/admin/nova` e `/admin/gerenciar`.
+- Falhas parciais de anunciantes na Awin contam como execução OK com aviso; se nenhum produto elegível for encontrado, registra falha (e bloqueio se houve 429/403).
 
 ## Análise de ofertas (desconto conferido e nota)
 
