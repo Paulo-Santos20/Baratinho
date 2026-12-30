@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { Loader2, Trash2, ArrowLeft, ShieldCheck, ExternalLink, Pencil, Search, X, Save, PlusCircle, Activity } from 'lucide-react';
+import { Loader2, Trash2, ArrowLeft, ShieldCheck, ExternalLink, Pencil, Search, X, Save, PlusCircle, Activity, Sparkles } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { authFetch } from '@/lib/api-client';
@@ -14,6 +14,8 @@ const ADMIN_EMAIL = getAdminEmail();
 interface OfertaAdmin {
   id: string;
   titulo: string;
+  tituloOriginal?: string | null;
+  tituloIA?: string | null;
   descricao?: string;
   preco: number;
   precoAntigo?: number | null;
@@ -55,6 +57,7 @@ export default function GerenciarOfertasAdmin() {
   const [editando, setEditando] = useState<OfertaAdmin | null>(null);
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const [erroEdicao, setErroEdicao] = useState('');
+  const [gerandoIAId, setGerandoIAId] = useState<string | null>(null);
 
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
 
@@ -100,6 +103,24 @@ export default function GerenciarOfertasAdmin() {
     } catch (error) {
       console.error('Erro ao apagar:', error);
       setErro('Erro ao apagar a oferta.');
+    }
+  };
+
+  const regenerarTituloIA = async (id: string) => {
+    setGerandoIAId(id);
+    setErro('');
+    try {
+      const res = await authFetch('/api/ofertas?acao=gerarTitulo', {
+        method: 'PATCH',
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Erro ao gerar título com IA.');
+      await carregarOfertas();
+    } catch (error: any) {
+      setErro(error?.message || 'Erro ao gerar título com IA.');
+    } finally {
+      setGerandoIAId(null);
     }
   };
 
@@ -234,6 +255,16 @@ export default function GerenciarOfertasAdmin() {
                         />
                         <div>
                           <p className="font-bold text-slate-800 line-clamp-2 text-sm">{oferta.titulo}</p>
+                          {oferta.tituloIA && (
+                            <p className="text-[11px] text-violet-600 mt-0.5 line-clamp-1" title={oferta.tituloIA}>
+                              IA: {oferta.tituloIA}
+                            </p>
+                          )}
+                          {oferta.tituloOriginal && oferta.tituloOriginal !== oferta.titulo && (
+                            <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1" title={oferta.tituloOriginal}>
+                              Original: {oferta.tituloOriginal}
+                            </p>
+                          )}
                           {oferta.urlAfiliado && (
                             <a
                               href={oferta.urlAfiliado}
@@ -273,6 +304,15 @@ export default function GerenciarOfertasAdmin() {
                         )}
                       </td>
                       <td className="p-4 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => regenerarTituloIA(oferta.id)}
+                          disabled={gerandoIAId === oferta.id}
+                          className="p-2.5 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-xl transition-all disabled:opacity-50"
+                          title="Regenerar título com IA"
+                          aria-label={`Regenerar título com IA para ${oferta.titulo}`}
+                        >
+                          {gerandoIAId === oferta.id ? <Loader2 size={20} className="animate-spin" /> : <Sparkles size={20} />}
+                        </button>
                         <button
                           onClick={() => {
                             setErroEdicao('');

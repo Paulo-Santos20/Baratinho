@@ -126,6 +126,7 @@ export async function GET(request: Request) {
       preservadosNaJanela: result.preservados,
       erros: result.erros,
       alertasNotificados: alertas?.notificados ?? 0,
+      titulosIA: result.titulosIA,
     });
   } catch (error: any) {
     console.error('🔥 ERRO NA API DA ADMITAD (XML):', error);

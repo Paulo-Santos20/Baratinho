@@ -8,7 +8,12 @@ export interface PrecoHistoricoEntry {
 
 export interface Oferta {
   id: string;
+  /** Título exibido: limpo por regras ou reescrito por IA (quando AI_TITLES_ENABLED). */
   titulo: string;
+  /** Título bruto recebido da fonte, preservado para auditoria. */
+  tituloOriginal?: string | null;
+  /** Título reescrito por IA (opcional; só existe quando a IA estava ligada na criação). */
+  tituloIA?: string | null;
   descricao?: string;
   preco: number;
   precoAntigo?: number | null;

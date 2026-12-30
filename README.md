@@ -173,8 +173,17 @@ O canal Telegram envia ofertas publicadas para um canal usando a Bot API oficial
 - GTIN por fonte: Awin (`product.gtin`/`ean`/`identifiers` ou feed), Mercado Livre (`attributes` GTIN/EAN quando presente) e campos opcionais de Lomadee/Admitad; sem scraping adicional.
 - Backfill: docs antigos foram preenchidos com `gtin`, `chaveProduto` e `precoUnidade`; novas ofertas e atualizações de título/preço/loja/GTIN recalculam os campos automaticamente. Nenhum índice composto novo é necessário (consulta por igualdade em `chaveProduto` + filtros em memória).
 
+## Limpeza e títulos com IA (opcional)
+
+- **Sempre** (grátis e determinístico): `src/lib/title-clean.ts` limpa títulos novos e atualizados no sync e no admin — colapsa espaços, remove frases de marketing ("PROMOÇÃO", "FRETE GRÁTIS", "AWIN", "OFERTA RELÂMPAGO"...), remove o nome da loja quando repetido como segmento e converte títulos TODOS EM MAIÚSCULAS para Title Case preservando siglas/marcas/modelos (`SSD`, `TV`, `4K`, `USB`, `iPhone`, `NVMe`, `5kg`, `600ml`...).
+- Cada oferta guarda `tituloOriginal` (bruto) e `titulo` (limpo); o `slug` é gerado uma única vez na criação e nunca muda com IA.
+- **IA opcional** (`src/lib/ai.ts`), desligada por padrão (`AI_TITLES_ENABLED=false`): com `GEMINI_API_KEY` ou `OPENAI_API_KEY` (+ `AI_MODEL` opcional), até `AI_MAX_PER_RUN=15` títulos novos por sync são reescritos em pt-BR (≤ 80 caracteres, mantendo marca/modelo/quantidade/medida/voltagem, sem inventar informação nem emojis). A cota diária `AI_MAX_CALLS_PER_DAY=200` fica em `config/aiUsage`. Sem chave, com cota esgotada, erro ou timeout de 8s, o título limpo por regras é mantido e o sync nunca quebra.
+- O resultado é gravado em `tituloIA`; quando `AI_TITLES_ENABLED=true`, a UI e o canal usam `tituloIA || titulo`. As respostas dos syncs incluem `titulosIA: n`.
+- No admin (`/admin/gerenciar`), a lista mostra `Original`/`IA` (somente leitura) e tem o botão "Regenerar título com IA" (`PATCH /api/ofertas?acao=gerarTitulo`), que também respeita a cota diária.
+- Custo: só há chamadas externas quando `AI_TITLES_ENABLED=true` e o provedor está configurado; os limites por execução/dia são o teto de gasto.
+
 ## Inspirações open source
 
-- [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`).
+- [matheusmongarde/pega-oferta](https://github.com/matheusmongarde/pega-oferta) (MIT) — inspiração para a lógica de veredito de desconto e nota da oferta (adaptada em `src/lib/price-trust.ts`) e para a limpeza/geração de títulos (adaptada conceitualmente em `src/lib/title-clean.ts` e `src/lib/ai.ts`).
 - [jez500/pricebuddy](https://github.com/jez500/pricebuddy) (GPL-3.0) — apenas inspiração conceitual para comparação entre varejistas e preço unitário; nenhum código foi adaptado.
 - [Cybrarist/Discount-Bandit](https://github.com/Cybrarist/Discount-Bandit) (sem licença) — apenas inspiração conceitual; nenhum código foi adaptado.

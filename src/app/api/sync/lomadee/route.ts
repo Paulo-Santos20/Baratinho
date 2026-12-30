@@ -119,6 +119,7 @@ export async function GET(request: Request) {
       erros: result.erros,
       totalProcessado: products.length,
       alertasNotificados: alertas?.notificados ?? 0,
+      titulosIA: result.titulosIA,
     });
   } catch (error: any) {
     console.error('🔥 ERRO FATAL NA API DA LOMADEE:', error);

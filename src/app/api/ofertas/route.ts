@@ -7,6 +7,8 @@ import { sanitizeHtml } from '@/lib/sanitize';
 import { avaliarTrust } from '@/lib/price-trust';
 import { processarAlertas } from '@/lib/alerts';
 import { calcularPrecoUnidade, extrairGtin, gerarChaveProduto } from '@/lib/product-match';
+import { limparTitulo } from '@/lib/title-clean';
+import { aiDisponivel, gerarTituloIA } from '@/lib/ai';
 
 function isValidHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -79,11 +81,11 @@ export async function POST(request: Request) {
 
   try {
     const data = await request.json();
-    const titulo = typeof data.titulo === 'string' ? data.titulo.trim().slice(0, 200) : '';
+    const tituloOriginal = typeof data.titulo === 'string' ? data.titulo.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
     const preco = toNumber(data.preco);
     const precoAntigo = toNumber(data.precoAntigo);
 
-    if (!titulo || !Number.isFinite(preco) || preco <= 0) {
+    if (!tituloOriginal || !Number.isFinite(preco) || preco <= 0) {
       return NextResponse.json({ error: 'Título e preço válido são obrigatórios.' }, { status: 400 });
     }
     if (!isValidHttpUrl(data.urlAfiliado)) {
@@ -93,7 +95,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'URL da imagem inválida (use http ou https).' }, { status: 400 });
     }
 
-    const slug = buildUniqueSlug(titulo);
     const categoria = normalizeCategory(data.categoria);
     const now = new Date();
     const precoAntigoFinal = Number.isFinite(precoAntigo) && precoAntigo > preco ? precoAntigo : null;
@@ -135,10 +136,14 @@ export async function POST(request: Request) {
       now.getTime()
     );
     const lojaFinal = (data.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira';
-    const gtin = extrairGtin(data.gtin) || extrairGtin(titulo);
+    const titulo = limparTitulo(tituloOriginal, { loja: lojaFinal }) || tituloOriginal;
+    const slug = buildUniqueSlug(titulo);
+    const gtin = extrairGtin(data.gtin) || extrairGtin(tituloOriginal);
 
     const novaOferta = {
       titulo,
+      tituloOriginal,
+      tituloIA: null,
       descricao: sanitizeHtml(data.descricao) || '<p>Oferta adicionada manualmente.</p>',
       preco,
       precoAntigo: precoAntigoFinal,
@@ -209,9 +214,35 @@ export async function PATCH(request: Request) {
   if (admin instanceof NextResponse) return admin;
 
   try {
+    const acao = new URL(request.url).searchParams.get('acao');
     const data = await request.json();
     const id = typeof data.id === 'string' ? data.id : '';
     if (!id) return NextResponse.json({ error: 'ID não fornecido.' }, { status: 400 });
+
+    if (acao === 'gerarTitulo') {
+      if (!aiDisponivel()) {
+        return NextResponse.json({ error: 'IA de títulos desativada ou sem chave configurada.' }, { status: 503 });
+      }
+      const refIA = getAdminDb().collection('ofertas').doc(id);
+      const snapIA = await refIA.get();
+      if (!snapIA.exists) return NextResponse.json({ error: 'Oferta não encontrada.' }, { status: 404 });
+      const dadosIA = (snapIA.data() || {}) as Record<string, any>;
+      const tituloBase =
+        limparTitulo(String(dadosIA.tituloOriginal || dadosIA.titulo || ''), { loja: dadosIA.loja || '' }) ||
+        String(dadosIA.titulo || '');
+      const tituloIA = await gerarTituloIA(tituloBase);
+      if (!tituloIA) {
+        return NextResponse.json(
+          { error: 'Não foi possível gerar o título (cota diária esgotada ou falha no provedor).' },
+          { status: 502 }
+        );
+      }
+      await refIA.update({
+        tituloIA,
+        tituloOriginal: dadosIA.tituloOriginal || dadosIA.titulo || null,
+      });
+      return NextResponse.json({ success: true, tituloIA });
+    }
 
     const db = getAdminDb();
     const ref = db.collection('ofertas').doc(id);
@@ -219,7 +250,9 @@ export async function PATCH(request: Request) {
     if (!snap.exists) return NextResponse.json({ error: 'Oferta não encontrada.' }, { status: 404 });
 
     const update: Record<string, any> = {};
-    if (typeof data.titulo === 'string' && data.titulo.trim()) update.titulo = data.titulo.trim().slice(0, 200);
+    if (typeof data.titulo === 'string' && data.titulo.trim()) {
+      update.tituloOriginal = data.titulo.replace(/\s+/g, ' ').trim().slice(0, 200);
+    }
     if (data.descricao !== undefined) update.descricao = sanitizeHtml(data.descricao);
     if (data.preco !== undefined) {
       const preco = toNumber(data.preco);
@@ -288,6 +321,12 @@ export async function PATCH(request: Request) {
 
     const existing = (snap.data() || {}) as Record<string, any>;
     const now = new Date();
+    const lojaFinal = typeof update.loja === 'string' ? update.loja : existing.loja || '';
+    if (typeof update.tituloOriginal === 'string') {
+      update.titulo = limparTitulo(update.tituloOriginal, { loja: lojaFinal }) || update.tituloOriginal;
+      // Título editado manualmente invalida um título de IA antigo.
+      update.tituloIA = null;
+    }
     const precoAnterior = Number(existing.preco) || 0;
     const precoFinal = update.preco !== undefined ? (update.preco as number) : precoAnterior;
     const precoMudou = update.preco !== undefined && precoFinal !== precoAnterior;
@@ -329,7 +368,6 @@ export async function PATCH(request: Request) {
       data.gtin !== undefined
     ) {
       const tituloFinal = typeof update.titulo === 'string' ? update.titulo : existing.titulo || '';
-      const lojaFinal = typeof update.loja === 'string' ? update.loja : existing.loja || '';
       const gtinInformado =
         data.gtin !== undefined ? extrairGtin(data.gtin) : extrairGtin(existing.gtin);
       const gtinFinal = gtinInformado || extrairGtin(tituloFinal);

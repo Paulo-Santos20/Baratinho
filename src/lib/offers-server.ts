@@ -18,6 +18,7 @@ import {
   precoDentroDaFaixa,
   type PrecoUnidade,
 } from './product-match';
+import { aiTitlesEnabled } from './ai';
 
 export type OfertaSerializada = Omit<
   Oferta,
@@ -75,19 +76,29 @@ export function serializeOffer(id: string, data: Record<string, any>): OfertaSer
   const primeiraVistaEm =
     toMillisSeguro(data.primeiraVistaEm) || precoHistorico[0]?.data || dataCriacao;
 
-  const titulo = data.titulo || 'Produto sem título';
+  const tituloBase = data.titulo || 'Produto sem título';
+  const tituloIA =
+    typeof data.tituloIA === 'string' && data.tituloIA.trim() ? data.tituloIA.trim() : null;
+  // Quando a IA de títulos está ligada, a UI exibe o título reescrito; os campos
+  // derivados (chave, preço unitário) continuam calculados a partir do título limpo.
+  const titulo = aiTitlesEnabled() && tituloIA ? tituloIA : tituloBase;
   const loja = data.loja || 'Loja Parceira';
   const preco = Number(data.preco) || 0;
-  const gtin = extrairGtin(data.gtin) || extrairGtin(titulo) || null;
+  const gtin = extrairGtin(data.gtin) || extrairGtin(tituloBase) || null;
   const chaveProduto =
     (typeof data.chaveProduto === 'string' && data.chaveProduto.trim()) ||
-    gerarChaveProduto(titulo, { gtin, loja }) ||
+    gerarChaveProduto(tituloBase, { gtin, loja }) ||
     null;
-  const precoUnidade = normalizarPrecoUnidadeSalvo(data.precoUnidade) || calcularPrecoUnidade(titulo, preco);
+  const precoUnidade = normalizarPrecoUnidadeSalvo(data.precoUnidade) || calcularPrecoUnidade(tituloBase, preco);
 
   const base = {
     id,
     titulo,
+    tituloOriginal:
+      typeof data.tituloOriginal === 'string' && data.tituloOriginal.trim()
+        ? data.tituloOriginal.trim()
+        : undefined,
+    tituloIA: tituloIA || undefined,
     descricao: data.descricao || '',
     preco,
     precoAntigo: data.precoAntigo ? Number(data.precoAntigo) : null,

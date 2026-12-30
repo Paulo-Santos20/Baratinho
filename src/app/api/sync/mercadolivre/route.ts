@@ -119,6 +119,7 @@ export async function GET(request: Request) {
       ignorados: result.ignorados,
       erros: result.erros,
       alertasNotificados: alertas?.notificados ?? 0,
+      titulosIA: result.titulosIA,
     });
   } catch (error: any) {
     console.error('🔥 ERRO NA API DO MERCADO LIVRE:', error);

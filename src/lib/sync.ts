@@ -11,6 +11,8 @@ import {
   gerarChaveProduto,
   type PrecoUnidade,
 } from './product-match';
+import { limparTitulo } from './title-clean';
+import { aiDisponivel, gerarTituloIA, getAiMaxPerRun } from './ai';
 
 export type OfferSource = 'lomadee' | 'admitad' | 'awin' | 'mercadolivre' | 'shopee' | 'manual';
 
@@ -59,6 +61,8 @@ export interface SyncResult {
   desativados: number;
   preservados: number;
   erros: number;
+  /** Quantos títulos novos foram reescritos por IA nesta execução (0 quando a IA está desligada). */
+  titulosIA: number;
   /** Ofertas novas e ofertas com mudança de preço desta execução (para alertas, fila de canais e saúde). */
   mudancas: SyncMudanca[];
 }
@@ -172,6 +176,7 @@ export async function syncOffers(
     desativados: 0,
     preservados: 0,
     erros: 0,
+    titulosIA: 0,
     mudancas: [],
   };
   const seenIds = new Set<string>();
@@ -185,6 +190,7 @@ export async function syncOffers(
     externalId: string;
     docId: string;
     titulo: string;
+    tituloOriginal: string;
     preco: number;
     urlAfiliado: string;
     categoria: { nome: string; slug: string };
@@ -205,11 +211,11 @@ export async function syncOffers(
   const pendingItems: PreparedItem[] = [];
   for (const raw of items) {
     const externalId = String(raw.externalId || '').trim();
-    const titulo = String(raw.titulo || '').trim().slice(0, 200);
+    const tituloOriginal = String(raw.titulo || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     const preco = toPrice(raw.preco);
     const urlAfiliado = String(raw.urlAfiliado || '').trim();
 
-    if (!externalId || !titulo || preco <= 0 || !isValidHttpUrl(urlAfiliado)) {
+    if (!externalId || !tituloOriginal || preco <= 0 || !isValidHttpUrl(urlAfiliado)) {
       result.ignorados++;
       continue;
     }
@@ -223,11 +229,13 @@ export async function syncOffers(
 
     const categoria = normalizeCategory(raw.categoria);
     const loja = (raw.loja || 'Loja Parceira').toString().trim().slice(0, 80) || 'Loja Parceira';
-    const gtin = extrairGtin(raw.gtin) || extrairGtin(titulo);
+    const titulo = limparTitulo(tituloOriginal, { loja }) || tituloOriginal;
+    const gtin = extrairGtin(raw.gtin) || extrairGtin(tituloOriginal);
     pendingItems.push({
       externalId,
       docId,
       titulo,
+      tituloOriginal,
       preco,
       urlAfiliado,
       categoria: { nome: categoria.nome, slug: categoria.slug },
@@ -266,11 +274,20 @@ export async function syncOffers(
     existingSnapshots = null;
   }
 
+  const aiMaxPorExecucao = aiDisponivel() ? getAiMaxPerRun() : 0;
+  let aiReservados = 0;
+  const reservarTituloIA = (): boolean => {
+    if (aiReservados >= aiMaxPorExecucao) return false;
+    aiReservados++;
+    return true;
+  };
+
   async function processItem(item: PreparedItem) {
     const {
       externalId,
       docId,
       titulo,
+      tituloOriginal,
       preco,
       urlAfiliado,
       categoria,
@@ -297,6 +314,17 @@ export async function syncOffers(
         const isScheduled = publishDate.getTime() > now.getTime();
         const slug = buildUniqueSlug(titulo, `${source}-${externalId}`);
         const precoAntigo = precoAntigoInformado > preco ? precoAntigoInformado : null;
+
+        // IA opcional: só para ofertas novas, limitada por execução (AI_MAX_PER_RUN) e
+        // por dia (config/aiUsage). Falha/timeout mantém o título limpo por regras.
+        let tituloIA: string | null = null;
+        if (reservarTituloIA()) {
+          const gerado = await gerarTituloIA(titulo);
+          if (gerado) {
+            tituloIA = gerado;
+            result.titulosIA++;
+          }
+        }
         const cache = camposTrust(
           {
             preco,
@@ -316,6 +344,8 @@ export async function syncOffers(
         );
         await docRef.set({
           titulo,
+          tituloOriginal,
+          tituloIA,
           descricao: descricao || '<p>Oferta verificada pela nossa equipe.</p>',
           preco,
           precoAntigo,
@@ -356,7 +386,7 @@ export async function syncOffers(
         registrarMudanca({
           id: docId,
           docId,
-          titulo,
+          titulo: tituloIA || titulo,
           preco,
           precoAnterior: null,
           precoAntigo,
@@ -440,8 +470,22 @@ export async function syncOffers(
         gerarChaveProduto(existing.titulo || '', { gtin: gtinFinal, loja: existing.loja || loja }) ||
         null;
 
+      // Mantém o título de IA somente se o título bruto da fonte não mudou.
+      const tituloIAAnterior =
+        typeof existing.tituloIA === 'string' && existing.tituloIA.trim() ? existing.tituloIA.trim() : null;
+      const tituloOriginalAnterior =
+        typeof existing.tituloOriginal === 'string' && existing.tituloOriginal.trim()
+          ? existing.tituloOriginal.replace(/\s+/g, ' ').trim()
+          : null;
+      const mesmoTituloBruto = tituloOriginalAnterior
+        ? tituloOriginalAnterior === tituloOriginal
+        : (existing.titulo || '') === tituloOriginal || (existing.titulo || '') === titulo;
+      const tituloIAFinal = mesmoTituloBruto ? tituloIAAnterior : null;
+
       const updateData: Record<string, any> = {
         titulo,
+        tituloOriginal,
+        tituloIA: tituloIAFinal,
         descricao: descricao || existing.descricao || '<p>Oferta verificada pela nossa equipe.</p>',
         preco,
         precoAntigo,
@@ -494,7 +538,7 @@ export async function syncOffers(
         registrarMudanca({
           id: docId,
           docId,
-          titulo,
+          titulo: tituloIAFinal || titulo,
           preco,
           precoAnterior: precoAnterior > 0 ? precoAnterior : null,
           precoAntigo,
