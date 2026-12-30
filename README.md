@@ -58,6 +58,9 @@ npm run dev
 - `src/lib/firebase.ts` — SDK web do Firebase (client)
 - `src/lib/offers-server.ts` — consultas e serialização de ofertas para SSR
 - `src/lib/sync.ts` — sincronização compartilhada dos feeds de afiliados
+- `src/lib/sync-status.ts` — saúde/backoff das fontes de sync (`syncStatus/{source}`)
+- `src/lib/telegram.ts` — configuração, regras de horário e mensagens do canal Telegram
+- `src/lib/canal-queue.ts` — fila drip do Telegram (`enviosCanal` + `canais/telegram`)
 - `src/lib/admin-auth.ts` — verificação de ID token, admin e cron secret
 - `src/lib/sanitize.ts` — sanitização de HTML dos feeds/descrições
 
@@ -98,6 +101,35 @@ O `vercel.json` agenda a sincronização diária da Lomadee e da Awin. Configure
 - `GET /api/health` é público e retorna `{ ok, agora, commit, fontes, ofertas }` (contagens de publicadas/agendadas/total via `count()`).
 - `GET /api/admin/sync-status` (admin) alimenta `/admin/saude`, com cards por fonte, contadores, último erro e botão **Sincronizar agora** (chama `/api/sync/{source}?force=1` com o token do admin). Links para `/admin/saude` estão em `/admin/nova` e `/admin/gerenciar`.
 - Falhas parciais de anunciantes na Awin contam como execução OK com aviso; se nenhum produto elegível for encontrado, registra falha (e bloqueio se houve 429/403).
+
+## Canal Telegram (fila drip)
+
+O canal Telegram envia ofertas publicadas para um canal usando a Bot API oficial, com fila, filtros de qualidade e limites de ritmo. Tudo fica desligado por padrão (`TELEGRAM_ENABLED=false`) e, mesmo ligado, simula por padrão (`TELEGRAM_MODO_TESTE=true`).
+
+**Configuração do bot**
+1. Crie um bot no `@BotFather` (`/newbot`) e copie o token para `TELEGRAM_BOT_TOKEN`.
+2. Adicione o bot como **administrador** do canal (permissão de publicar mensagens).
+3. Defina `TELEGRAM_CHAT_ID` com o `@username` do canal ou o ID numérico (ex.: `-100...`).
+4. Na Vercel, defina `TELEGRAM_ENABLED=true`. Com `TELEGRAM_MODO_TESTE=true`, o endpoint só registra `enviosCanal` com status `simulado` (não chama o Telegram). Para envio real, use `TELEGRAM_MODO_TESTE=false`.
+5. Use o card **Canal Telegram** em `/admin/saude` para enviar uma mensagem de teste e processar a fila manualmente.
+
+**Variáveis de ambiente** (veja `env.example`)
+- `TELEGRAM_ENABLED` (padrão `false`) — kill switch do canal.
+- `TELEGRAM_MODO_TESTE` (padrão `true`) — quando `true`, apenas simula e grava `status: "simulado"`.
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` — credenciais do bot/canal.
+- `TELEGRAM_MIN_DESCONTO` (padrão `20`) e `TELEGRAM_MIN_NOTA` (padrão `65`) — só entram ofertas com desconto (`conferido` ou `informado`) maior ou igual ao mínimo e nota maior ou igual à mínima. Ofertas `preco_de_sempre` e `sem_desconto` nunca são enviadas.
+- `TELEGRAM_CATEGORIAS` (vazio = todas, slugs separados por vírgula) e `TELEGRAM_LOJAS_BLOQUEADAS` (nomes parciais separados por vírgula, sem diferenciar maiúsculas/acentos).
+- `TELEGRAM_INTERVALO_MIN` (padrão `20`), `TELEGRAM_MAX_POR_DIA` (padrão `40`), `TELEGRAM_LOTE` (padrão `2`, limitado a 1–3) — ritmo da fila.
+- `TELEGRAM_HORARIO_INICIO` / `TELEGRAM_HORARIO_FIM` (padrão `8` / `22`, fuso `America/Sao_Paulo`; janela `[início, fim)`).
+
+**Como funciona**
+- `GET /api/canais/telegram/processar` (`Authorization: Bearer $CRON_SECRET` ou admin autenticado) escolhe ofertas ativas, já publicadas (`dataCriacao <= agora`), não expiradas, ainda sem envio definitivo (ou com tentativa anterior falha e menos de 5 tentativas), ordena por `dataCriacao` desc e envia até `TELEGRAM_LOTE` por execução.
+- Cada envio vira um doc `enviosCanal/telegram_{ofertaId}` com `status` (`enviado`, `simulado`, `falhou`, `erro`), `tentativas`, `erro`, datas e `messageId`. Falhas são repetidas em execuções futuras até 5 tentativas; depois o envio vira `erro` definitivo. O contador diário e o último envio ficam em `canais/telegram`. Essas coleções são privadas (negadas pelas regras do Firestore).
+- A mensagem usa `sendPhoto` (ou `sendMessage` quando a imagem é placeholder) com `parse_mode: 'HTML'`: título, preço (e preço antigo riscado quando há), porcentagem de desconto, loja, nota, cupom válido (se houver) e link para a página do produto no site.
+- Resposta: `{ enviados, simulados, ignorado, motivo, restantesHoje, proximaJanela }`; fora do horário, sem intervalo cumprido, limite diário atingido ou canal desativado retorna `ignorado: true` com `motivo` (HTTP 200).
+- `GET /api/admin/canais` (admin) retorna status, config efetiva (sem expor token), contadores do dia e últimos envios; `POST { "acao": "testar" }` envia a mensagem de teste.
+- `.github/workflows/telegram-drip.yml` chama o endpoint a cada 15 minutos com `Authorization: Bearer ${{ secrets.CRON_SECRET }}`. Cadastre `CRON_SECRET` em GitHub → Settings → Secrets and variables → Actions (mesmo valor usado na Vercel). Alternativa sem GitHub Actions: um agendador externo (ex.: cron-job.org) chamando a mesma URL com o mesmo header.
+- WhatsApp fica como evolução futura (exige API oficial/Meta Cloud API ou provedor equivalente).
 
 ## Análise de ofertas (desconto conferido e nota)
 
